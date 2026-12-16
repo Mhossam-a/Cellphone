@@ -467,6 +467,14 @@
 }
 .ic-nav-btn.ic-fab .ic-svg { width: 20px; height: 20px; }
 
+/* v16: a row in the sidebar under "Notification" */
+.ic-sidebar-call { cursor: pointer; }
+.ic-sidebar-call .sidebar-item-icon .ic-svg { width: 16px; height: 16px; }
+.ic-sidebar-call .sidebar-item-suffix { display: inline-flex; margin-inline-start: auto; }
+.ic-sidebar-call .ic-badge { position: static; display: inline-block; }
+.ic-sidebar-call .ic-badge[hidden] { display: none; }
+.ic-sidebar-call.is-in-call .sidebar-item-icon { color: var(--green-600, #16a34a); animation: ic-pulse 1.4s infinite; border-radius: 50%; }
+
 /* phones: full screen, no bezel */
 @media (max-width: 480px) {
 	.ic-phone { top: 0; inset-inline-end: 0; width: 100vw; height: 100dvh; }

@@ -7,7 +7,8 @@
 	Manual test page, not shipped to sites. Serve the repo root over http (python -m http.server)
 	and open /internal_call/tests/js/harness.html. It runs the pure JS tests, then mounts the real
 	phone panel against a fake frappe object and a fake server kept in memory.
-	?rtl=1 shows it right-to-left, ?dark=1 in dark mode.
+	?rtl=1 shows it right-to-left, ?dark=1 in dark mode. ?v16=1 draws a v16-style sidebar instead of the
+	navbar (Frappe's own row renderer, faked), ?v16=2 the same sidebar without that renderer.
 -->
 <link rel="stylesheet" href="../../public/css/internal_call.bundle.css">
 <style>
@@ -17,6 +18,11 @@
 	.navbar { display: flex; justify-content: flex-end; padding: 10px 16px; background: var(--fg-color); border-bottom: 1px solid var(--border-color); }
 	.navbar-nav { display: flex; list-style: none; margin: 0; padding: 0; gap: 6px; }
 	.nav-item > span { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border: 1px solid var(--border-color); border-radius: 9px; }
+	.body-sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; width: 220px; padding: 10px; background: var(--fg-color); border-inline-end: 1px solid var(--border-color); }
+	.standard-sidebar-item .item-anchor { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; font-size: 13px; color: var(--text-color); text-decoration: none; }
+	.standard-sidebar-item .item-anchor:hover { background: var(--control-bg); }
+	.sidebar-item-suffix { margin-inline-start: auto; color: var(--text-muted); }
+	body.v16 #results { margin-inline-start: 250px; }
 	#results { margin: 16px; font: 12px/1.5 monospace; white-space: pre-wrap; max-width: 52%; }
 	.pass { color: #16a34a; } .fail { color: #dc2626; font-weight: 700; }
 </style>
@@ -123,6 +129,39 @@
 		datetime: { convert_to_user_tz: (d) => d },
 	};
 	window.harnessLog = log;
+
+	// v16: no navbar bell; Search / Notification / Flow are rows in a band at the top of the sidebar,
+	// drawn a moment after the page loads.
+	if (params.get("v16")) {
+		document.body.classList.add("v16");
+		document.querySelector("header.navbar").remove();
+		const row = (cls, label, suffix = "") => `<div class="${cls}"><div class="standard-sidebar-item"><a class="item-anchor"><span class="sidebar-item-icon">•</span><span class="sidebar-item-label">${label}</span>${suffix ? `<span class="sidebar-item-suffix">${suffix}</span>` : ""}</a></div></div>`;
+		const sidebar = document.createElement("div");
+		sidebar.className = "body-sidebar";
+		sidebar.innerHTML = '<div class="standard-items-band"></div><div class="sidebar-items">' + row("sidebar-item-container", "Home") + row("sidebar-item-container", "Internal Call Log") + "</div>";
+		document.body.prepend(sidebar);
+		setTimeout(() => {
+			sidebar.querySelector(".standard-items-band").innerHTML = row("sidebar-item-container", "Search") + row("sidebar-notification", "Notification", "38") + row("sidebar-item-container", "Flow", "Ctrl+I");
+		}, 900);
+		frappe.is_mobile = () => false;
+		frappe.router = { handlers: [], on(event, fn) { this.handlers.push(fn); }, change() { this.handlers.forEach((fn) => fn()); } };
+		if (params.get("v16") === "1") {
+			// Same contract as frappe.ui.sidebar_item.TypeButton: class replaces the wrapper class.
+			window.$ = (el) => [el];
+			frappe.app = { sidebar: {
+				close: () => log.push(["sidebar.close"]),
+				add_item(container, item) {
+					log.push(["sidebar.add_item", item.label]);
+					const wrap = document.createElement("div");
+					wrap.innerHTML = row("x", item.label, item.suffix).replace('<span class="sidebar-item-icon">•</span>', '<span class="sidebar-item-icon">☎</span>');
+					const el = wrap.firstElementChild;
+					el.className = item.class;
+					el.addEventListener("click", () => item.onClick && item.onClick());
+					container[0].appendChild(el);
+				},
+			} };
+		}
+	}
 	window.harnessServer = server;
 </script>
 

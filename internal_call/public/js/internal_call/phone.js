@@ -53,14 +53,25 @@ export class InternalPhone {
 
 	// ------------------------------------------------------------ mounting
 
+	// Where the button goes, in order: next to the bell in the v15 navbar, as a row under
+	// "Notification" in the v16 sidebar, or a floating button when neither is on the page.
 	mountButton(attempt = 0) {
+		if (this.button && document.body.contains(this.button)) return;
 		const bell =
 			document.querySelector(".navbar .dropdown-notifications") ||
 			document.querySelector(".navbar .notifications-icon")?.closest("li");
-		if (!bell && attempt < 20) {
-			setTimeout(() => this.mountButton(attempt + 1), 300);
+		if (bell && bell.parentElement) return this.mountInNavbar(bell);
+		const band = document.querySelector(".standard-items-band");
+		if (band && band.children.length) return this.mountInSidebar(band);
+		if (attempt < 20) {
+			clearTimeout(this.mountTimer);
+			this.mountTimer = setTimeout(() => this.mountButton(attempt + 1), 300);
 			return;
 		}
+		this.mountFloating();
+	}
+
+	newButton() {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "ic-nav-btn";
@@ -68,17 +79,70 @@ export class InternalPhone {
 		button.setAttribute("aria-label", __("Internal Call"));
 		button.innerHTML = `${I.phone}<span class="ic-badge" hidden></span>`;
 		button.addEventListener("click", () => this.toggle());
-		if (bell && bell.parentElement) {
-			const item = document.createElement("li");
-			item.className = "nav-item ic-nav-item";
-			item.appendChild(button);
-			bell.parentElement.insertBefore(item, bell);
-		} else {
-			// The navbar looks different (Frappe v16 or a custom theme): float the button instead.
-			button.classList.add("ic-fab");
-			document.body.appendChild(button);
+		return button;
+	}
+
+	mountInNavbar(bell) {
+		const button = this.newButton();
+		const item = document.createElement("li");
+		item.className = "nav-item ic-nav-item";
+		item.appendChild(button);
+		bell.parentElement.insertBefore(item, bell);
+		this.setButton(button);
+	}
+
+	mountInSidebar(band) {
+		const sidebar = window.frappe && frappe.app && frappe.app.sidebar;
+		const onClick = () => {
+			if (frappe.is_mobile && frappe.is_mobile() && sidebar && sidebar.close) sidebar.close();
+			this.toggle();
+		};
+		let row = null;
+		try {
+			// Frappe's own row renderer, so it looks and collapses like "Notification".
+			if (sidebar && typeof sidebar.add_item === "function") {
+				sidebar.add_item($(band), {
+					label: __("Internal Call"),
+					icon: "phone",
+					standard: true,
+					type: "Button",
+					class: "ic-sidebar-call",
+					suffix: '<span class="ic-badge" hidden></span>',
+					onClick,
+				});
+				row = band.querySelector(".ic-sidebar-call");
+			}
+		} catch (e) {
+			console.warn("Internal Call: could not add the sidebar row", e);
 		}
-		this.button = button;
+		if (!row) {
+			row = document.createElement("div");
+			row.className = "sidebar-item-container ic-sidebar-call";
+			row.innerHTML = `<div class="standard-sidebar-item"><a class="item-anchor" role="button" tabindex="0">
+				<span class="sidebar-item-icon">${I.phone}</span>
+				<span class="sidebar-item-label">${esc(__("Internal Call"))}</span>
+				<span class="sidebar-item-suffix"><span class="ic-badge" hidden></span></span>
+			</a></div>`;
+			row.addEventListener("click", onClick);
+			band.appendChild(row);
+		}
+		row.classList.add("ic-sidebar-call");
+		row.title = __("Internal Call");
+		const notification = band.querySelector(".sidebar-notification");
+		if (notification && notification.parentElement === band) notification.after(row);
+		this.setButton(row);
+	}
+
+	mountFloating() {
+		const button = this.newButton();
+		button.classList.add("ic-fab");
+		document.body.appendChild(button);
+		this.setButton(button);
+	}
+
+	setButton(el) {
+		this.button = el;
+		if (this.state.open) el.classList.add("is-active");
 		this.renderBadge();
 	}
 
@@ -177,6 +241,10 @@ export class InternalPhone {
 		document.addEventListener("keydown", (e) => {
 			if (e.key === "Escape" && this.state.open && !(this.call && this.call.phase !== "ended")) this.close();
 		});
+		// The Desk can redraw the navbar or sidebar on a route change: put the button back.
+		if (window.frappe && frappe.router && typeof frappe.router.on === "function") {
+			frappe.router.on("change", () => setTimeout(() => this.mountButton(), 200));
+		}
 	}
 
 	beacon(method, args) {
