@@ -118,6 +118,18 @@ def is_online(last_seen, now_ts, ttl=ONLINE_TTL_SECONDS):
 		return False
 
 
+def presence_map(raw):
+	"""The presence hash as {user: last_seen}. frappe.cache.hgetall returns the field names as bytes
+	(b"user@x.com"), so a lookup by the user's name would never find them."""
+	out = {}
+	for key, value in (raw or {}).items():
+		if isinstance(key, bytes):
+			key = key.decode("utf-8", "replace")
+		if key:
+			out[str(key)] = value
+	return out
+
+
 def stale_presence(presence, now_ts, keep_seconds=3600):
 	"""Users whose last heartbeat is older than `keep_seconds` (to delete from the cache)."""
 	out = []

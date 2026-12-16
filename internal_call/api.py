@@ -76,7 +76,7 @@ def _target(user, allow_disabled=False):
 	"""The other person, checked: an existing system user who is not the session user."""
 	user = str(user or "").strip()
 	info = frappe.db.get_value("User", user, ["name", "full_name", "enabled", "user_type"], as_dict=True)
-	if not info or user in ("Guest", "Administrator") or info.user_type != "System User":
+	if not info or user == "Guest" or info.user_type != "System User":
 		frappe.throw(_("User {0} cannot be contacted.").format(frappe.bold(user)), title=_("Internal Call"))
 	if not allow_disabled and not cint(info.enabled):
 		frappe.throw(_("User {0} is disabled.").format(frappe.bold(info.full_name or user)))
@@ -91,7 +91,7 @@ def _full_name(user):
 
 def _presence():
 	try:
-		return frappe.cache.hgetall(PRESENCE_KEY) or {}
+		return logic.presence_map(frappe.cache.hgetall(PRESENCE_KEY))
 	except Exception:
 		return {}
 
@@ -243,7 +243,7 @@ def get_contacts(search=None, online_only=0, limit=100):
 	limit = min(logic.positive_int(limit, 100), 500)
 	users = frappe.get_all(
 		"User",
-		filters={"enabled": 1, "user_type": "System User", "name": ["not in", ["Administrator", "Guest", me]]},
+		filters={"enabled": 1, "user_type": "System User", "name": ["not in", ["Guest", me]]},
 		fields=["name", "full_name", "user_image"],
 		limit_page_length=0,
 	)

@@ -31,7 +31,7 @@ def cleanup():
 		frappe.db.commit()
 
 	try:
-		presence = frappe.cache.hgetall(api.PRESENCE_KEY) or {}
+		presence = logic.presence_map(frappe.cache.hgetall(api.PRESENCE_KEY))
 		for user in logic.stale_presence(presence, now.timestamp()):
 			frappe.cache.hdel(api.PRESENCE_KEY, user)
 	except Exception:

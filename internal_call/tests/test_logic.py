@@ -88,6 +88,17 @@ class TestPresence(unittest.TestCase):
 		self.assertFalse(logic.is_online(None, now))
 		self.assertFalse(logic.is_online("garbage", now))
 
+	def test_presence_map_decodes_cache_keys(self):
+		# What frappe.cache.hgetall really returns: field names as bytes, values unpickled.
+		raw = {b"sara@x.com": 1700000000.5, "omar@x.com": 1700000001, "\u0645@x.com".encode(): 3, b"": 4}
+		presence = logic.presence_map(raw)
+		self.assertEqual(presence["sara@x.com"], 1700000000.5)
+		self.assertEqual(presence["omar@x.com"], 1700000001)
+		self.assertEqual(presence["\u0645@x.com"], 3)
+		self.assertNotIn("", presence)
+		self.assertTrue(logic.is_online(presence.get("sara@x.com"), 1700000060))
+		self.assertEqual(logic.presence_map(None), {})
+
 	def test_stale_presence(self):
 		now = NOW.timestamp()
 		presence = {"old@x.com": now - 7200, "new@x.com": now - 10, "bad@x.com": "?"}
