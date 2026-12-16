@@ -1,0 +1,154 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-16 12:27:31.186618",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "caller",
+  "callee",
+  "call_type",
+  "status",
+  "column_break_1",
+  "started_at",
+  "answered_at",
+  "ended_at",
+  "duration",
+  "ended_by",
+  "technical_section",
+  "caller_client",
+  "callee_client",
+  "seen_by_callee"
+ ],
+ "fields": [
+  {
+   "fieldname": "caller",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Caller",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "callee",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Callee",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "default": "Voice",
+   "fieldname": "call_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Call Type",
+   "options": "Voice\nVideo",
+   "read_only": 1
+  },
+  {
+   "default": "Ringing",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Ringing\nAnswered\nEnded\nMissed\nDeclined\nCancelled\nBusy\nFailed",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_at",
+   "fieldtype": "Datetime",
+   "label": "Answered At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ended_at",
+   "fieldtype": "Datetime",
+   "label": "Ended At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "duration",
+   "fieldtype": "Int",
+   "label": "Duration (Seconds)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ended_by",
+   "fieldtype": "Link",
+   "label": "Ended By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "technical_section",
+   "fieldtype": "Section Break",
+   "label": "Technical"
+  },
+  {
+   "fieldname": "caller_client",
+   "fieldtype": "Data",
+   "label": "Caller Client",
+   "read_only": 1
+  },
+  {
+   "fieldname": "callee_client",
+   "fieldtype": "Data",
+   "label": "Callee Client",
+   "read_only": 1
+  },
+  {
+   "fieldname": "seen_by_callee",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Seen By Callee",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 12:27:31.186642",
+ "modified_by": "Administrator",
+ "module": "Internal Call",
+ "name": "Internal Call Log",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "role": "All"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

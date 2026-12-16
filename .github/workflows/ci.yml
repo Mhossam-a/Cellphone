@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main, version-16]
+  pull_request:
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.frappe }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { frappe: version-16, python: "3.14", node: 24, mariadb: "11.8" }
+
+    services:
+      mariadb:
+        image: mariadb:${{ matrix.mariadb }}
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=2s --health-retries=10
+      redis-cache:
+        image: redis:alpine
+        ports:
+          - 13000:6379
+      redis-queue:
+        image: redis:alpine
+        ports:
+          - 11000:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install bench
+        run: |
+          sudo apt-get update && sudo apt-get install -y mariadb-client
+          # Newer MariaDB clients no longer ship the old mysql names, and Frappe v15 still calls them
+          for pair in mysql:mariadb mysqldump:mariadb-dump mysqladmin:mariadb-admin; do
+            old="${pair%%:*}"; new="${pair##*:}"
+            if ! command -v "$old" >/dev/null && command -v "$new" >/dev/null; then
+              sudo ln -s "$(command -v "$new")" "/usr/local/bin/$old"
+            fi
+          done
+          pip install frappe-bench
+          npm install -g yarn
+
+      - name: Create bench
+        run: |
+          bench init ~/frappe-bench --frappe-branch ${{ matrix.frappe }} --python "$(which python)" \
+            --skip-assets --skip-redis-config-generation --no-backups
+          cd ~/frappe-bench
+          bench get-app --skip-assets internal_call "$GITHUB_WORKSPACE"
+          bench set-config -g redis_cache redis://127.0.0.1:13000
+          bench set-config -g redis_queue redis://127.0.0.1:11000
+          bench set-config -g redis_socketio redis://127.0.0.1:13000
+
+      - name: Create site
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench new-site test_site --db-host 127.0.0.1 --db-root-password root --admin-password admin \
+            --mariadb-user-host-login-scope='%'
+          bench --site test_site install-app internal_call
+          bench --site test_site set-config allow_tests true
+
+      - name: Run tests
+        working-directory: /home/runner/frappe-bench
+        run: bench --site test_site run-tests --app internal_call

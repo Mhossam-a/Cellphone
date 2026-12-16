@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<title>Internal Call - browser harness</title>
+<!--
+	Manual test page, not shipped to sites. Serve the repo root over http (python -m http.server)
+	and open /internal_call/tests/js/harness.html. It runs the pure JS tests, then mounts the real
+	phone panel against a fake frappe object and a fake server kept in memory.
+	?rtl=1 shows it right-to-left, ?dark=1 in dark mode.
+-->
+<link rel="stylesheet" href="../../public/css/internal_call.bundle.css">
+<style>
+	:root { --fg-color: #fff; --bg-color: #f4f5f6; --control-bg: #f3f3f3; --border-color: #e2e6e9; --text-color: #1f272e; --text-muted: #6c7680; }
+	[data-theme="dark"] { --fg-color: #1c2126; --bg-color: #111417; --control-bg: #2a3036; --border-color: #343a40; --text-color: #f0f2f4; --text-muted: #9aa3ab; }
+	body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg-color); color: var(--text-color); }
+	.navbar { display: flex; justify-content: flex-end; padding: 10px 16px; background: var(--fg-color); border-bottom: 1px solid var(--border-color); }
+	.navbar-nav { display: flex; list-style: none; margin: 0; padding: 0; gap: 6px; }
+	.nav-item > span { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border: 1px solid var(--border-color); border-radius: 9px; }
+	#results { margin: 16px; font: 12px/1.5 monospace; white-space: pre-wrap; max-width: 52%; }
+	.pass { color: #16a34a; } .fail { color: #dc2626; font-weight: 700; }
+</style>
+</head>
+<body>
+<header class="navbar"><ul class="navbar-nav">
+	<li class="nav-item"><span>☾</span></li>
+	<li class="nav-item dropdown dropdown-notifications"><span>🔔</span></li>
+	<li class="nav-item"><span>T</span></li>
+</ul></header>
+<div id="results"></div>
+
+<script>
+	const params = new URLSearchParams(location.search);
+	if (params.get("rtl")) { document.documentElement.dir = "rtl"; document.documentElement.lang = "ar"; }
+	if (params.get("dark")) document.documentElement.dataset.theme = "dark";
+
+	const ME = "me@demo.example";
+	const now = () => {
+		const d = new Date(), p = (n) => String(n).padStart(2, "0");
+		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.000000`;
+	};
+	const ago = (minutes) => {
+		const d = new Date(Date.now() - minutes * 60000), p = (n) => String(n).padStart(2, "0");
+		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:00.000000`;
+	};
+
+	// A fake server kept in memory: the same answers internal_call/api.py gives.
+	const people = [
+		{ user: "majed@demo.example", full_name: "ماجد الشهري", employee: null, online: true },
+		{ user: "yousef@demo.example", full_name: "Yousef", employee: null, online: true },
+		{ user: "sara@demo.example", full_name: "سارة الحربي", employee: "HR-EMP-00001", online: false, designation: "Therapist" },
+		{ user: "omar@demo.example", full_name: "عمر الجهني", employee: "HR-EMP-00002", online: false },
+		{ user: "lina@demo.example", full_name: "لينا الزهراني", employee: "HR-EMP-00003", online: false },
+		{ user: "faisal@demo.example", full_name: "فيصل العتيبي", employee: "HR-EMP-00004", online: false },
+	];
+	const messages = [
+		{ name: "m1", sender: "majed@demo.example", receiver: ME, message_type: "Text", content: "مسا مسا", creation: ago(4), read_at: null },
+		{ name: "m2", sender: ME, receiver: "majed@demo.example", message_type: "Text", content: "شهاب\nأهلاً 😀", creation: ago(1), read_at: ago(0) },
+	];
+	const calls = [
+		{ name: "c1", counterpart: "majed@demo.example", counterpart_name: "ماجد الشهري", direction: "outgoing", status: "Cancelled", call_type: "Voice", duration: 0, missed: false, creation: ago(0) },
+		{ name: "c2", counterpart: "majed@demo.example", counterpart_name: "ماجد الشهري", direction: "incoming", status: "Missed", call_type: "Voice", duration: 0, missed: true, creation: ago(4) },
+		{ name: "c3", counterpart: "lina@demo.example", counterpart_name: "لينا الزهراني", direction: "outgoing", status: "Ended", call_type: "Video", duration: 83, missed: false, creation: ago(5) },
+	];
+	const log = [];
+	const score = (q, p) => {
+		q = (q || "").toLowerCase().trim();
+		if (!q) return 1;
+		const digits = (p.employee || "").replace(/\D/g, "");
+		if (/^\d+$/.test(q) && digits && +digits === +q) return 100;
+		return [p.full_name, p.user, p.employee || ""].some((t) => t.toLowerCase().includes(q)) ? 50 : 0;
+	};
+	const server = {
+		get_bootstrap: () => ({ enabled: 1, allow_video: 1, ring_timeout: 30, me: { user: ME, full_name: "Me" }, unread: { messages: 1, missed_calls: 1 } }),
+		heartbeat: () => ({ messages: messages.filter((m) => m.receiver === ME && !m.read_at).length, missed_calls: 1 }),
+		get_contacts: (a) =>
+			people
+				.map((p) => Object.assign({}, p, { score: score(a.search, p) }))
+				.filter((p) => p.score && (!+a.online_only || p.online))
+				.sort((x, y) => y.score - x.score || y.online - x.online)
+				.slice(0, a.limit || 100),
+		get_recent_calls: () => calls,
+		mark_calls_seen: () => ({ messages: 1, missed_calls: 0 }),
+		get_conversations: () => [
+			{ user: "majed@demo.example", full_name: "ماجد الشهري", online: true, unread: messages.filter((m) => !m.read_at && m.receiver === ME).length, last: messages[messages.length - 1], preview: messages[messages.length - 1].content },
+		],
+		get_messages: (a) => ({ user: a.with_user, full_name: (people.find((p) => p.user === a.with_user) || {}).full_name, online: true, messages: messages.filter((m) => [m.sender, m.receiver].includes(a.with_user)), has_more: false }),
+		mark_read: () => { messages.forEach((m) => m.receiver === ME && (m.read_at = now())); return { messages: 0, missed_calls: 0 }; },
+		send_message: (a) => {
+			const m = { name: "m" + (messages.length + 1), sender: ME, receiver: a.to_user, message_type: a.message_type, content: a.content, creation: now(), read_at: null, client_ref: a.client_ref };
+			messages.push(m);
+			setTimeout(() => frappe.realtime.emit("internal_call_message", Object.assign({ sender_name: "Me" }, m)), 30);
+			return m;
+		},
+		get_ice_servers: () => [{ urls: ["stun:stun.l.google.com:19302"] }],
+		start_call: (a) => ({ call: "call-1", result: "ringing", status: "Ringing", ring_timeout: 30 }),
+		end_call: (a) => ({ call: a.call, status: a.reason === "decline" ? "Declined" : a.reason === "timeout" ? "Missed" : "Cancelled", caller: ME, callee: "x", duration: 0 }),
+		accept_call: (a) => ({ call: a.call, status: "Answered", callee_client: a.client_id }),
+		send_signal: () => ({ ok: 1 }),
+		get_call: (a) => ({ call: a.call, status: "Ringing" }),
+	};
+
+	window.__ = (text, args) => String(text).replace(/\{(\d+)\}/g, (m, i) => (args && args[i] != null ? args[i] : m));
+	window.frappe = {
+		session: { user: ME },
+		boot: { lang: params.get("rtl") ? "ar" : "en" },
+		csrf_token: "test",
+		xcall(method, args) {
+			const name = method.split(".").pop();
+			log.push([name, args]);
+			return new Promise((resolve, reject) => setTimeout(() => {
+				try { resolve(server[name](args || {})); } catch (e) { reject(e); }
+			}, 15));
+		},
+		realtime: {
+			handlers: {},
+			on(event, fn) { (this.handlers[event] = this.handlers[event] || []).push(fn); },
+			emit(event, payload) { (this.handlers[event] || []).forEach((fn) => fn(payload)); },
+		},
+		show_alert: (o) => log.push(["alert", o]),
+		msgprint: (m) => log.push(["msgprint", m]),
+		set_route: (...a) => log.push(["route", a]),
+		datetime: { convert_to_user_tz: (d) => d },
+	};
+	window.harnessLog = log;
+	window.harnessServer = server;
+</script>
+
+<script type="module">
+	import * as L from "../../public/js/internal_call/logic.js";
+
+	const out = [];
+	const eq = (name, got, want) => {
+		const ok = JSON.stringify(got) === JSON.stringify(want);
+		out.push(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
+	};
+	eq("escapeHtml", L.escapeHtml(`<a href="x">'&`), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
+	eq("escapeHtml null", L.escapeHtml(null), "");
+	eq("initials arabic", L.initials("ماجد الشهري"), "م");
+	eq("initials latin", L.initials("Mohamed Ismail"), "MI");
+	eq("initials email", L.initials("m-i-m@live.com"), "M");
+	eq("initials empty", L.initials(""), "?");
+	eq("duration", [L.formatDuration(0), L.formatDuration(83.9), L.formatDuration(3725)], ["00:00", "01:23", "1:02:05"]);
+	eq("arabic digits", L.normalizeDigits("٠١٢٣ ۴۵"), "0123 45");
+	eq("parse datetime", L.parseDateTime("2026-12-16 11:40:05.123456").getHours(), 11);
+	eq("parse bad", L.parseDateTime("nope"), null);
+	const base = new Date(2026, 11, 16, 12, 0, 0);
+	eq("ago now", L.shortAgo(new Date(base - 20000), base), { key: "now" });
+	eq("ago minutes", L.shortAgo(new Date(base - 4 * 60000), base), { key: "{0} m", value: 4 });
+	eq("ago hours", L.shortAgo(new Date(base - 3 * 3600000), base), { key: "{0} h", value: 3 });
+	eq("ago old", L.shortAgo(new Date(base - 9 * 86400000), base), null);
+	eq("isImage", [L.isImage("/private/files/a.PNG"), L.isImage("/files/b.pdf")], [true, false]);
+	eq("recorder mime", L.pickRecorderMime((m) => m === "audio/mp4"), "audio/mp4");
+	eq("recorder none", L.pickRecorderMime(() => false), "");
+	eq("ext", [L.extForMime("audio/webm;codecs=opus"), L.extForMime("audio/mp4"), L.extForMime("audio/ogg")], ["webm", "m4a", "ogg"]);
+	eq("client id", /^[0-9a-f-]{36}$/.test(L.newClientId(() => 0.5)), true);
+	eq("end labels", [L.endLabel("Cancelled", "caller"), L.endLabel("Cancelled", "callee"), L.endLabel("Missed", "caller"), L.endLabel("x", "caller")], ["Call cancelled", "Missed call", "No answer", "Call failed"]);
+	const a = L.upsertMessage([{ name: "tmp-1", client_ref: "r1", content: "hi", pending: true }], { name: "MSG1", client_ref: "r1", pending: false });
+	eq("upsert replaces placeholder", [a.replaced, a.list.length, a.list[0].name, a.list[0].content], [true, 1, "MSG1", "hi"]);
+	const b = L.upsertMessage(a.list, { name: "MSG2", content: "x" });
+	eq("upsert appends", [b.replaced, b.list.length, b.index], [false, 2, 1]);
+	eq("server message", L.serverMessage({ _server_messages: JSON.stringify([JSON.stringify({ message: "<b>Too big</b>" })]) }), "Too big");
+	eq("format", L.format("{0} m", [4]), "4 m");
+
+	const failed = out.filter((l) => l.startsWith("FAIL")).length;
+	const box = document.getElementById("results");
+	box.innerHTML = `<b class="${failed ? "fail" : "pass"}">logic.js: ${out.length - failed} passed, ${failed} failed</b>\n` +
+		out.map((l) => `<span class="${l.startsWith("FAIL") ? "fail" : "pass"}">${l.replace(/</g, "&lt;")}</span>`).join("\n");
+	window.harnessResults = { passed: out.length - failed, failed };
+</script>
+
+<!-- The real entry file, exactly as the Desk loads it. -->
+<script type="module" src="../../public/js/internal_call.bundle.js"></script>
+</body>
+</html>

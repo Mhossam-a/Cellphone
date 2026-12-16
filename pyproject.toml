@@ -1,0 +1,36 @@
+[project]
+name = "internal_call"
+authors = [
+    { name = "Mhossam-a", email = "mohammedhossam168@gmail.com"}
+]
+description = "Internal voice and video calls, messages and online status between users inside the ERPNext Desk."
+requires-python = ">=3.14"
+readme = "README.md"
+dynamic = ["version"]
+dependencies = [
+    # "frappe~=16.0.0" # Installed and managed by bench.
+]
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+# Frappe Cloud uses this to check the app is compatible with the bench
+[tool.bench.frappe-dependencies]
+frappe = ">=16.0.0-dev,<17.0.0"
+
+[deploy.dependencies.apt]
+packages = []
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B", "RUF"]
+ignore = ["E501", "E741", "F401", "W191", "B904", "UP030", "UP031", "UP032", "UP037", "RUF012", "RUF001", "RUF002", "RUF003"]
+typing-modules = ["frappe.types.DF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "tab"
