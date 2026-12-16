@@ -14,7 +14,8 @@
   "file_name",
   "voice_duration",
   "read_at",
-  "conversation"
+  "conversation",
+  "thread"
  ],
  "fields": [
   {
@@ -36,7 +37,7 @@
    "label": "Receiver",
    "options": "User",
    "read_only": 1,
-   "reqd": 1,
+   "reqd": 0,
    "search_index": 1
   },
   {
@@ -45,7 +46,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Message Type",
-   "options": "Text\nFile\nVoice",
+   "options": "Text\nFile\nVoice\nSystem",
    "read_only": 1
   },
   {
@@ -89,12 +90,20 @@
    "label": "Conversation",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "thread",
+   "fieldtype": "Link",
+   "label": "Conversation",
+   "options": "Internal Conversation",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-16 12:27:31.397262",
+ "modified": "2026-12-16 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Internal Call",
  "name": "Internal Message",

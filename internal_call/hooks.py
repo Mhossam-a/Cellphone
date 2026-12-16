@@ -16,13 +16,20 @@ app_include_css = "internal_call.bundle.css"
 permission_query_conditions = {
 	"Internal Message": "internal_call.permissions.message_query",
 	"Internal Call Log": "internal_call.permissions.call_query",
+	"Internal Conversation": "internal_call.permissions.thread_query",
+	"Internal Conversation Member": "internal_call.permissions.member_query",
 }
 has_permission = {
 	"Internal Message": "internal_call.permissions.message_has_permission",
 	"Internal Call Log": "internal_call.permissions.call_has_permission",
+	"Internal Conversation": "internal_call.permissions.thread_has_permission",
+	"Internal Conversation Member": "internal_call.permissions.member_has_permission",
 }
 
 # Close calls left ringing or open when a browser was closed (see logic.stale_action).
-scheduler_events = {"cron": {"* * * * *": ["internal_call.tasks.cleanup"]}}
+scheduler_events = {
+	"cron": {"* * * * *": ["internal_call.tasks.cleanup"]},
+	"daily": ["internal_call.tasks.apply_retention"],
+}
 
 export_python_type_annotations = True

@@ -193,3 +193,134 @@ class TestSignalsAndIce(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+def person(user, roles=(), **employee):
+	return dict(user=user, roles=set(roles), **employee)
+
+
+class TestAccess(unittest.TestCase):
+	def setUp(self):
+		self.sara = person("sara@x", ["Employee"], employee="E1", company="A", department="Sales", branch="Riyadh", reports_to="E9")
+		self.omar = person("omar@x", ["Employee"], employee="E2", company="A", department="Sales", branch="Jeddah", reports_to="E9")
+		self.lina = person("lina@x", ["Employee"], employee="E3", company="B", department="HR", branch="Riyadh", reports_to="E1")
+		self.boss = person("boss@x", ["Employee", "CEO"], employee="E9", company="A", department="Board")
+		self.guest_user = person("noemp@x", ["Accounts User"])
+
+	def test_can_use(self):
+		self.assertTrue(logic.can_use("a@x", ["Employee"], []))
+		self.assertTrue(logic.can_use("Administrator", [], ["HR User"]))
+		self.assertTrue(logic.can_use("a@x", ["HR User", "Employee"], ["HR User"]))
+		self.assertFalse(logic.can_use("a@x", ["Employee"], ["HR User"]))
+
+	def test_scopes(self):
+		self.assertTrue(logic.same_scope("Everyone", self.sara, self.lina))
+		self.assertTrue(logic.same_scope("Same Company", self.sara, self.omar))
+		self.assertFalse(logic.same_scope("Same Company", self.sara, self.lina))
+		self.assertTrue(logic.same_scope("Same Department", self.sara, self.omar))
+		self.assertTrue(logic.same_scope("Same Branch", self.sara, self.lina))
+		self.assertFalse(logic.same_scope("Same Branch", self.sara, self.omar))
+		# my team: same manager, my manager, the people I manage
+		self.assertTrue(logic.same_scope("My Team", self.sara, self.omar))
+		self.assertTrue(logic.same_scope("My Team", self.sara, self.boss))
+		self.assertTrue(logic.same_scope("My Team", self.sara, self.lina))
+		self.assertFalse(logic.same_scope("My Team", self.omar, self.lina))
+
+	def test_empty_values_never_match(self):
+		a = person("a@x", department=None, employee=None)
+		b = person("b@x", department=None, employee=None)
+		self.assertFalse(logic.same_scope("Same Department", a, b))
+		self.assertFalse(logic.same_scope("My Team", a, b))
+		self.assertFalse(logic.same_scope("Same Company", self.guest_user, self.sara))
+
+	def test_order_of_rules(self):
+		policy = {"scope": "Same Department", "rules": [], "unrestricted_roles": [], "reachable_users": [], "reachable_roles": []}
+		self.assertTrue(logic.can_contact(self.sara, self.omar, policy))
+		self.assertFalse(logic.can_contact(self.sara, self.lina, policy))
+		self.assertFalse(logic.can_contact(self.sara, self.sara, policy))
+		self.assertTrue(logic.can_contact(person("Administrator"), self.lina, policy))
+		# reachable people and roles
+		self.assertTrue(logic.can_contact(self.sara, self.lina, dict(policy, reachable_users=["lina@x"])))
+		self.assertTrue(logic.can_contact(self.sara, self.boss, dict(policy, reachable_roles=["CEO"])))
+		# a role that sees everyone
+		self.assertTrue(logic.can_contact(self.boss, self.lina, dict(policy, unrestricted_roles=["CEO"])))
+		# an allow exception
+		allow = [{"effect": "Allow", "from_type": "Department", "from_value": "Sales", "to_type": "Department", "to_value": "HR"}]
+		self.assertTrue(logic.can_contact(self.sara, self.lina, dict(policy, rules=allow)))
+		self.assertFalse(logic.can_contact(self.lina, self.sara, dict(policy, rules=allow)))  # one direction only
+
+	def test_deny_wins_except_reply_and_administrator(self):
+		deny = [{"effect": "Deny", "from_type": "Everyone", "from_value": None, "to_type": "User", "to_value": "boss@x"}]
+		policy = {"scope": "Everyone", "rules": deny, "unrestricted_roles": ["Employee"], "reachable_users": ["boss@x"], "reachable_roles": []}
+		self.assertFalse(logic.can_contact(self.sara, self.boss, policy))
+		self.assertTrue(logic.can_contact(self.sara, self.boss, policy, replied=True))
+		self.assertTrue(logic.can_contact(person("Administrator"), self.boss, policy))
+		self.assertTrue(logic.can_contact(self.boss, self.sara, policy))
+
+	def test_policy_roles(self):
+		policy = {"unrestricted_roles": ["HR Manager"], "reachable_roles": ["Receptionist"],
+		          "rules": [{"from_type": "Role", "from_value": "Sales User", "to_type": "User", "to_value": "x@x"}]}
+		self.assertEqual(logic.policy_roles(policy), {"HR Manager", "Receptionist", "Sales User"})
+
+
+class TestThreads(unittest.TestCase):
+	def test_names_are_fixed_and_distinct(self):
+		key = logic.conversation_key("b@x", "a@x")
+		self.assertEqual(logic.direct_thread_name(key), logic.direct_thread_name(logic.conversation_key("a@x", "b@x")))
+		self.assertTrue(logic.direct_thread_name(key).startswith("D-"))
+		self.assertNotEqual(logic.member_name("T1", "a@x"), logic.member_name("T1", "b@x"))
+		self.assertEqual(logic.member_name("T1", "a@x"), logic.member_name("T1", "a@x"))
+		self.assertEqual(logic.other_of("a@x::b@x", "a@x"), "b@x")
+		self.assertEqual(logic.other_of("a@x::b@x", "b@x"), "a@x")
+		self.assertIsNone(logic.other_of("broken", "a@x"))
+
+	def test_group_rules(self):
+		self.assertEqual(logic.group_error("  ", 3, 50), "no_title")
+		self.assertEqual(logic.group_error("x" * 141, 3, 50), "title_too_long")
+		self.assertEqual(logic.group_error("Sales", 1, 50), "too_few")
+		self.assertEqual(logic.group_error("Sales", 51, 50), "too_many")
+		self.assertIsNone(logic.group_error("Sales  team", 2, 50))
+		self.assertEqual(logic.clean_title("  Sales   team "), "Sales team")
+
+	def test_read_by_everyone(self):
+		t1, t2 = datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 9)
+		self.assertEqual(logic.group_read_upto([t1, t2]), t2)
+		self.assertIsNone(logic.group_read_upto([t1, None]))
+		self.assertIsNone(logic.group_read_upto([]))
+
+	def test_next_admin(self):
+		members = [
+			{"user": "b@x", "is_admin": 0, "joined": datetime(2026, 1, 2)},
+			{"user": "c@x", "is_admin": 0, "joined": datetime(2026, 1, 1)},
+		]
+		self.assertEqual(logic.next_admin(members), "c@x")
+		self.assertIsNone(logic.next_admin(members + [{"user": "a@x", "is_admin": 1}]))
+		self.assertIsNone(logic.next_admin([]))
+
+
+class TestRecordingAndRetention(unittest.TestCase):
+	def test_should_record(self):
+		self.assertFalse(logic.should_record("Off", "Voice"))
+		self.assertTrue(logic.should_record("Voice Calls", "Voice"))
+		self.assertFalse(logic.should_record("Voice Calls", "Video"))
+		self.assertTrue(logic.should_record("All Calls", "Video"))
+
+	def test_cutoff(self):
+		now = datetime(2026, 12, 16)
+		self.assertIsNone(logic.retention_cutoff(now, 0))
+		self.assertIsNone(logic.retention_cutoff(now, None))
+		self.assertIsNone(logic.retention_cutoff(now, "x"))
+		self.assertEqual(logic.retention_cutoff(now, 365), datetime(2025, 12, 16))
+
+	def test_system_preview_is_empty(self):
+		self.assertEqual(logic.preview("System", '{"event": "created"}'), "")
+
+
+class TestGroupNames(unittest.TestCase):
+	def test_users_in_messages(self):
+		rows = [
+			{"sender": "a@x", "message_type": "Text", "content": "hi"},
+			{"sender": "b@x", "message_type": "System", "content": '{"event": "added", "by": "b@x", "users": ["c@x", 5]}'},
+			{"sender": "d@x", "message_type": "System", "content": "not json"},
+		]
+		self.assertEqual(logic.users_in_messages(rows), ["a@x", "b@x", "c@x", "d@x"])

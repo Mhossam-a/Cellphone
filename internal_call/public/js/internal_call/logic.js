@@ -136,6 +136,8 @@ export function endLabel(status, role) {
 			return "Microphone or camera access was blocked";
 		case "NoMedia":
 			return "No microphone was found";
+		case "DND":
+			return "Do Not Disturb is on";
 		default:
 			return "Call failed";
 	}
@@ -163,5 +165,62 @@ export function serverMessage(response) {
 		return first ? String(first.message || first).replace(/<[^>]+>/g, "") : "";
 	} catch (e) {
 		return "";
+	}
+}
+
+// The tab to show when the panel is opened by its button: Recents while there are missed calls.
+export function defaultTab(current, unread) {
+	return unread && unread.missed_calls ? "recents" : current;
+}
+
+// Server times ("YYYY-MM-DD HH:MM:SS" with or without microseconds) compare as text once the
+// fraction has the same length. True when `a` is at or before `b`.
+export function notAfter(a, b) {
+	if (!a || !b) return false;
+	const norm = (value) => {
+		const text = String(value).replace("T", " ");
+		const [whole, fraction = ""] = text.split(".");
+		return `${whole}.${(fraction + "000000").slice(0, 6)}`;
+	};
+	return norm(a) <= norm(b);
+}
+
+export function parseSystem(content) {
+	try {
+		const data = JSON.parse(content || "{}");
+		return data && typeof data === "object" ? data : {};
+	} catch (e) {
+		return {};
+	}
+}
+
+// A group event line as a translation key and its values. nameOf(user) gives a display name
+// (the panel passes "you" for the reader), join(list) joins several names.
+export function systemLine(data, me, nameOf, join) {
+	const d = data || {};
+	const mine = d.by === me;
+	const by = d.by ? nameOf(d.by) : "";
+	const users = Array.isArray(d.users) ? d.users : [];
+	const onlyMe = users.length === 1 && users[0] === me;
+	const list = join(users.map(nameOf));
+	switch (d.event) {
+		case "created":
+			return mine ? { key: "You created the group", args: [] } : { key: "{0} created the group", args: [by] };
+		case "added":
+			if (mine) return { key: "You added {0}", args: [list] };
+			if (onlyMe) return { key: "{0} added you", args: [by] };
+			return { key: "{0} added {1}", args: [by, list] };
+		case "removed":
+			if (mine) return { key: "You removed {0}", args: [list] };
+			if (onlyMe) return { key: "{0} removed you", args: [by] };
+			return { key: "{0} removed {1}", args: [by, list] };
+		case "left":
+			return mine ? { key: "You left", args: [] } : { key: "{0} left", args: [by] };
+		case "renamed":
+			return mine
+				? { key: "You renamed the group to {0}", args: [d.title || ""] }
+				: { key: "{0} renamed the group to {1}", args: [by, d.title || ""] };
+		default:
+			return { key: "The group was updated", args: [] };
 	}
 }

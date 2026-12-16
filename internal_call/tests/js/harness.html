@@ -55,7 +55,7 @@
 		{ user: "majed@demo.example", full_name: "ماجد الشهري", employee: null, online: true },
 		{ user: "yousef@demo.example", full_name: "Yousef", employee: null, online: true },
 		{ user: "sara@demo.example", full_name: "سارة الحربي", employee: "HR-EMP-00001", online: false, designation: "Therapist" },
-		{ user: "omar@demo.example", full_name: "عمر الجهني", employee: "HR-EMP-00002", online: false },
+		{ user: "omar@demo.example", full_name: "عمر الجهني", employee: "HR-EMP-00002", online: false, dnd: true },
 		{ user: "lina@demo.example", full_name: "لينا الزهراني", employee: "HR-EMP-00003", online: false },
 		{ user: "faisal@demo.example", full_name: "فيصل العتيبي", employee: "HR-EMP-00004", online: false },
 	];
@@ -67,7 +67,28 @@
 		{ name: "c1", counterpart: "majed@demo.example", counterpart_name: "ماجد الشهري", direction: "outgoing", status: "Cancelled", call_type: "Voice", duration: 0, missed: false, creation: ago(0) },
 		{ name: "c2", counterpart: "majed@demo.example", counterpart_name: "ماجد الشهري", direction: "incoming", status: "Missed", call_type: "Voice", duration: 0, missed: true, creation: ago(4) },
 		{ name: "c3", counterpart: "lina@demo.example", counterpart_name: "لينا الزهراني", direction: "outgoing", status: "Ended", call_type: "Video", duration: 83, missed: false, creation: ago(5) },
+		{ name: "c4", counterpart: "sara@demo.example", counterpart_name: "سارة الحربي", direction: "outgoing", status: "Ended", call_type: "Voice", duration: 41, missed: false, creation: ago(9), recorded: 1, recording: "/private/files/call-c4.webm" },
 	];
+	// One group, with an event line, a message from a member and one of mine.
+	const group = { thread: "G1", title: "فريق الاستقبال", members: [ME, "majed@demo.example", "sara@demo.example"], admins: [ME] };
+	const groupMessages = [
+		{ name: "g1", sender: ME, thread: "G1", message_type: "System", content: JSON.stringify({ event: "created", by: ME, users: ["majed@demo.example", "sara@demo.example"], title: "فريق الاستقبال" }), creation: ago(30) },
+		{ name: "g2", sender: "majed@demo.example", thread: "G1", message_type: "Text", content: "صباح الخير", creation: ago(20) },
+		{ name: "g3", sender: ME, thread: "G1", message_type: "Text", content: "صباح النور", creation: ago(10) },
+		{ name: "g4", sender: "sara@demo.example", thread: "G1", message_type: "File", content: null, attachment: null, creation: ago(8) },
+	];
+	let groupReadUpto = ago(15);
+	let dnd = 0;
+	const nameOf = (u) => (u === ME ? "Me" : (people.find((p) => p.user === u) || {}).full_name || u);
+	const groupInfo = () => ({
+		thread: group.thread, title: group.title, is_admin: group.admins.includes(ME) ? 1 : 0,
+		members: group.members.map((u) => ({ user: u, full_name: nameOf(u), is_admin: group.admins.includes(u) ? 1 : 0, online: u !== "sara@demo.example" })),
+	});
+	const groupEvent = (event, users, title) => {
+		const m = { name: "g" + (groupMessages.length + 1), sender: ME, thread: "G1", message_type: "System", content: JSON.stringify({ event, by: ME, users: users || [], title }), creation: now() };
+		groupMessages.push(m);
+		setTimeout(() => frappe.realtime.emit("internal_call_message", Object.assign({ thread_type: "Group", title: group.title, names: Object.fromEntries((users || []).map((u) => [u, nameOf(u)])) }, m)), 30);
+	};
 	const log = [];
 	const score = (q, p) => {
 		q = (q || "").toLowerCase().trim();
@@ -77,7 +98,8 @@
 		return [p.full_name, p.user, p.employee || ""].some((t) => t.toLowerCase().includes(q)) ? 50 : 0;
 	};
 	const server = {
-		get_bootstrap: () => ({ enabled: 1, allow_video: 1, ring_timeout: 30, me: { user: ME, full_name: "Me" }, unread: { messages: 1, missed_calls: 1 } }),
+		get_bootstrap: () => ({ enabled: 1, allow_video: 1, ring_timeout: 30, me: { user: ME, full_name: "Me" }, unread: { messages: 1, missed_calls: 1 }, do_not_disturb: 0, allow_groups: 1, can_create_groups: 1, max_group_members: 50 }),
+		set_do_not_disturb: (a) => ((dnd = +a.enabled), { do_not_disturb: dnd }),
 		heartbeat: () => ({ messages: messages.filter((m) => m.receiver === ME && !m.read_at).length, missed_calls: 1 }),
 		get_contacts: (a) =>
 			people
@@ -87,17 +109,50 @@
 				.slice(0, a.limit || 100),
 		get_recent_calls: () => calls,
 		mark_calls_seen: () => ({ messages: 1, missed_calls: 0 }),
-		get_conversations: () => [
-			{ user: "majed@demo.example", full_name: "ماجد الشهري", online: true, unread: messages.filter((m) => !m.read_at && m.receiver === ME).length, last: messages[messages.length - 1], preview: messages[messages.length - 1].content },
-		],
-		get_messages: (a) => ({ user: a.with_user, full_name: (people.find((p) => p.user === a.with_user) || {}).full_name, online: true, messages: messages.filter((m) => [m.sender, m.receiver].includes(a.with_user)), has_more: false }),
-		mark_read: () => { messages.forEach((m) => m.receiver === ME && (m.read_at = now())); return { messages: 0, missed_calls: 0 }; },
+		get_conversations: () => {
+			const out = [
+				{ type: "Direct", thread: "D-1", user: "majed@demo.example", full_name: "ماجد الشهري", online: true, unread: messages.filter((m) => !m.read_at && m.receiver === ME).length, last: messages[messages.length - 1], preview: messages[messages.length - 1].content },
+			];
+			if (group.members.includes(ME)) {
+				const last = groupMessages[groupMessages.length - 1];
+				out.unshift({ type: "Group", thread: "G1", user: null, full_name: group.title, title: group.title, unread: 1, last, preview: last.content || "📎", last_sender: last.sender, last_sender_name: nameOf(last.sender) });
+			}
+			return out;
+		},
+		get_messages: (a) => {
+			if (a.thread) {
+				if (!group.members.includes(ME)) throw new Error("You are not in this conversation.");
+				return Object.assign(groupInfo(), { type: "Group", full_name: group.title, read_upto: groupReadUpto, can_send: 1, messages: groupMessages.slice(), has_more: false, names: { "majed@demo.example": nameOf("majed@demo.example"), "sara@demo.example": nameOf("sara@demo.example") } });
+			}
+			const p = people.find((x) => x.user === a.with_user) || {};
+			return { type: "Direct", thread: "D-1", user: a.with_user, full_name: p.full_name, online: true, dnd: !!p.dnd, can_send: a.with_user !== "faisal@demo.example", messages: messages.filter((m) => [m.sender, m.receiver].includes(a.with_user)), has_more: false };
+		},
+		mark_read: (a) => { if (!a.thread) messages.forEach((m) => m.receiver === ME && (m.read_at = now())); return { messages: 0, missed_calls: 0 }; },
 		send_message: (a) => {
-			const m = { name: "m" + (messages.length + 1), sender: ME, receiver: a.to_user, message_type: a.message_type, content: a.content, creation: now(), read_at: null, client_ref: a.client_ref };
+			if (a.thread) {
+				const m = { name: "g" + (groupMessages.length + 1), sender: ME, thread: a.thread, message_type: a.message_type, content: a.content, creation: now(), client_ref: a.client_ref };
+				groupMessages.push(m);
+				setTimeout(() => frappe.realtime.emit("internal_call_message", Object.assign({ sender_name: "Me", thread_type: "Group", title: group.title }, m)), 30);
+				// a moment later both others have read it
+				setTimeout(() => { groupReadUpto = now(); frappe.realtime.emit("internal_call_read", { by: "majed@demo.example", thread: "G1", read_upto: groupReadUpto }); }, 400);
+				return m;
+			}
+			const m = { name: "m" + (messages.length + 1), sender: ME, receiver: a.to_user, thread: "D-1", message_type: a.message_type, content: a.content, creation: now(), read_at: null, client_ref: a.client_ref };
 			messages.push(m);
-			setTimeout(() => frappe.realtime.emit("internal_call_message", Object.assign({ sender_name: "Me" }, m)), 30);
+			setTimeout(() => frappe.realtime.emit("internal_call_message", Object.assign({ sender_name: "Me", thread_type: "Direct" }, m)), 30);
 			return m;
 		},
+		get_group: () => groupInfo(),
+		create_group: (a) => {
+			group.title = a.title; group.members = [ME].concat(JSON.parse(a.members)); group.admins = [ME];
+			groupMessages.length = 0; groupEvent("created", JSON.parse(a.members), a.title);
+			return { thread: "G1" };
+		},
+		add_members: (a) => { const users = JSON.parse(a.users); group.members.push(...users); groupEvent("added", users); return groupInfo(); },
+		remove_member: (a) => { group.members = group.members.filter((u) => u !== a.user); groupEvent("removed", [a.user]); return groupInfo(); },
+		rename_group: (a) => { group.title = a.title; groupEvent("renamed", [], a.title); return groupInfo(); },
+		leave_group: () => { group.members = group.members.filter((u) => u !== ME); setTimeout(() => frappe.realtime.emit("internal_call_thread", { thread: "G1", removed: 1 }), 30); return { left: 1 }; },
+		attach_recording: (a) => ({ recording: a.file_url }),
 		get_ice_servers: () => [{ urls: ["stun:stun.l.google.com:19302"] }],
 		start_call: (a) => ({ call: "call-1", result: "ringing", status: "Ringing", ring_timeout: 30 }),
 		end_call: (a) => ({ call: a.call, status: a.reason === "decline" ? "Declined" : a.reason === "timeout" ? "Missed" : "Cancelled", caller: ME, callee: "x", duration: 0 }),
@@ -124,6 +179,8 @@
 			emit(event, payload) { (this.handlers[event] || []).forEach((fn) => fn(payload)); },
 		},
 		show_alert: (o) => log.push(["alert", o]),
+		confirm: (message, yes) => { log.push(["confirm", message]); yes(); },
+		prompt: (fields, done, title) => { log.push(["prompt", title]); done({ title: "الفريق الجديد" }); },
 		msgprint: (m) => log.push(["msgprint", m]),
 		set_route: (...a) => log.push(["route", a]),
 		datetime: { convert_to_user_tz: (d) => d },
@@ -200,6 +257,29 @@
 	eq("upsert appends", [b.replaced, b.list.length, b.index], [false, 2, 1]);
 	eq("server message", L.serverMessage({ _server_messages: JSON.stringify([JSON.stringify({ message: "<b>Too big</b>" })]) }), "Too big");
 	eq("format", L.format("{0} m", [4]), "4 m");
+	eq("end label dnd", L.endLabel("DND", "caller"), "Do Not Disturb is on");
+	eq("default tab", [L.defaultTab("contacts", { missed_calls: 2 }), L.defaultTab("contacts", { missed_calls: 0 }), L.defaultTab("keypad", null)], ["recents", "contacts", "keypad"]);
+	eq("notAfter", [L.notAfter("2026-12-16 10:00:05", "2026-12-16 10:00:05.000001"), L.notAfter("2026-12-16 10:00:05.5", "2026-12-16 10:00:05.400000"), L.notAfter("2026-12-16 10:00:05", null)], [true, false, false]);
+	eq("parseSystem bad", L.parseSystem("nope"), {});
+	const nm = (u) => (u === "me" ? "you" : String(u).toUpperCase());
+	const jn = (list) => list.join(" & ");
+	eq("system lines", [
+		L.systemLine({ event: "created", by: "me" }, "me", nm, jn),
+		L.systemLine({ event: "added", by: "a", users: ["me"] }, "me", nm, jn),
+		L.systemLine({ event: "added", by: "a", users: ["b", "me"] }, "me", nm, jn),
+		L.systemLine({ event: "removed", by: "me", users: ["b"] }, "me", nm, jn),
+		L.systemLine({ event: "renamed", by: "a", title: "T" }, "me", nm, jn),
+		L.systemLine({ event: "left", by: "a" }, "me", nm, jn),
+		L.systemLine({}, "me", nm, jn),
+	], [
+		{ key: "You created the group", args: [] },
+		{ key: "{0} added you", args: ["A"] },
+		{ key: "{0} added {1}", args: ["A", "B & you"] },
+		{ key: "You removed {0}", args: ["B"] },
+		{ key: "{0} renamed the group to {1}", args: ["A", "T"] },
+		{ key: "{0} left", args: ["A"] },
+		{ key: "The group was updated", args: [] },
+	]);
 
 	const failed = out.filter((l) => l.startsWith("FAIL")).length;
 	const box = document.getElementById("results");

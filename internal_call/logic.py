@@ -6,6 +6,7 @@ The whitelisted functions in api.py read data, call a function from here, and wr
 import base64
 import hashlib
 import hmac
+import json
 import re
 from datetime import datetime, timedelta
 
@@ -209,6 +210,7 @@ def sort_contacts(contacts):
 
 MAX_MESSAGE_LENGTH = 4000
 MESSAGE_TYPES = ("Text", "File", "Voice")
+SYSTEM = "System"
 
 
 def conversation_key(user_a, user_b):
@@ -230,6 +232,8 @@ def preview(message_type, content, limit=60):
 	"""One-line preview of a message for the conversation list."""
 	if message_type == "Voice":
 		return "🎤"
+	if message_type == SYSTEM:
+		return ""
 	text = " ".join(str(content or "").split())
 	if message_type == "File" and not text:
 		return "📎"
@@ -304,3 +308,199 @@ def to_timestamp(value):
 	if isinstance(value, datetime):
 		return value.timestamp()
 	return float(value)
+
+
+# ---------------------------------------------------------------- who can contact whom
+
+EVERYONE = "Everyone"
+SCOPES = (EVERYONE, "Same Company", "Same Department", "Same Branch", "My Team")
+SCOPE_FIELD = {"Same Company": "company", "Same Department": "department", "Same Branch": "branch"}
+ADMINISTRATOR = "Administrator"
+
+
+def can_use(user, roles, allowed_roles):
+	"""May this user use Internal Call at all? An empty allowed list means every system user."""
+	if user == ADMINISTRATOR or not allowed_roles:
+		return True
+	return bool(set(roles or ()) & set(allowed_roles))
+
+
+def same_scope(scope, me, other):
+	"""Do two people share the scope? `me` and `other` hold their Employee fields; an empty value
+	never matches (two people without a department are not "the same department")."""
+	if scope in (None, "", EVERYONE):
+		return True
+	field = SCOPE_FIELD.get(scope)
+	if field:
+		value = me.get(field)
+		return bool(value) and value == other.get(field)
+	if scope == "My Team":
+		mine, theirs = me.get("employee"), other.get("employee")
+		if not mine or not theirs:
+			return False
+		return (
+			me.get("reports_to") == theirs
+			or other.get("reports_to") == mine
+			or (bool(me.get("reports_to")) and me.get("reports_to") == other.get("reports_to"))
+		)
+	return False
+
+
+def side_matches(kind, value, person):
+	"""Does one side of an exception rule (Everyone / User / Role / Department) describe `person`?"""
+	if kind == EVERYONE:
+		return True
+	if not value:
+		return False
+	if kind == "User":
+		return value == person.get("user")
+	if kind == "Role":
+		return value in (person.get("roles") or ())
+	if kind == "Department":
+		return value == person.get("department")
+	return False
+
+
+def _rule_hits(rules, effect, me, other):
+	return any(
+		r.get("effect") == effect
+		and side_matches(r.get("from_type"), r.get("from_value"), me)
+		and side_matches(r.get("to_type"), r.get("to_value"), other)
+		for r in rules or ()
+	)
+
+
+def can_contact(me, other, policy, replied=False):
+	"""May `me` see and contact `other`? The order, first match wins:
+	Administrator > `other` contacted me first (replied) > Deny rule > Allow rule >
+	my role sees everyone > `other` is always reachable > the contact scope."""
+	if not other or me.get("user") == other.get("user"):
+		return False
+	if me.get("user") == ADMINISTRATOR or replied:
+		return True
+	rules = policy.get("rules") or ()
+	if _rule_hits(rules, "Deny", me, other):
+		return False
+	if _rule_hits(rules, "Allow", me, other):
+		return True
+	if set(me.get("roles") or ()) & set(policy.get("unrestricted_roles") or ()):
+		return True
+	if other.get("user") in set(policy.get("reachable_users") or ()):
+		return True
+	if set(other.get("roles") or ()) & set(policy.get("reachable_roles") or ()):
+		return True
+	return same_scope(policy.get("scope"), me, other)
+
+
+def policy_roles(policy):
+	"""Every role the policy mentions: only these need to be read from Has Role."""
+	roles = set(policy.get("unrestricted_roles") or ()) | set(policy.get("reachable_roles") or ())
+	for r in policy.get("rules") or ():
+		for kind, value in ((r.get("from_type"), r.get("from_value")), (r.get("to_type"), r.get("to_value"))):
+			if kind == "Role" and value:
+				roles.add(value)
+	return roles
+
+
+# ---------------------------------------------------------------- threads and groups
+
+DIRECT = "Direct"
+GROUP = "Group"
+MAX_GROUP_TITLE = 140
+GROUP_EVENTS = ("created", "added", "removed", "left", "renamed")
+
+
+def _digest(text, size=20):
+	return hashlib.sha1(text.encode("utf-8")).hexdigest()[:size]
+
+
+def direct_thread_name(key):
+	"""Fixed name of the 1:1 thread for a conversation key, so two first messages sent at the same
+	moment cannot create two threads (the second insert hits the primary key)."""
+	return "D-" + _digest(str(key))
+
+
+def member_name(thread, user):
+	return "M-" + _digest(f"{thread}\n{user}")
+
+
+def other_of(key, me):
+	"""The other person in a 1:1 conversation key."""
+	users = str(key or "").split("::")
+	if len(users) != 2:
+		return None
+	return users[1] if users[0] == me else users[0]
+
+
+def group_error(title, member_count, max_members):
+	"""Why a group cannot be saved, or None. member_count includes the creator."""
+	title = " ".join(str(title or "").split())
+	if not title:
+		return "no_title"
+	if len(title) > MAX_GROUP_TITLE:
+		return "title_too_long"
+	if member_count < 2:
+		return "too_few"
+	if max_members and member_count > max_members:
+		return "too_many"
+	return None
+
+
+def clean_title(title):
+	return " ".join(str(title or "").split())[:MAX_GROUP_TITLE]
+
+
+def group_read_upto(last_reads):
+	"""Messages up to this time were read by every other member (None: someone read nothing yet)."""
+	values = list(last_reads)
+	if not values or any(v is None for v in values):
+		return None
+	return min(values)
+
+
+def next_admin(members):
+	"""Who becomes admin when the last admin leaves: the member who joined first.
+	`members` are dicts with user, is_admin and joined (creation)."""
+	if not members or any(m.get("is_admin") for m in members):
+		return None
+	return min(members, key=lambda m: (m.get("joined") or datetime.max, m.get("user")))["user"]
+
+
+# ---------------------------------------------------------------- recording and retention
+
+RECORD_OFF = "Off"
+
+
+def should_record(setting, call_type):
+	if setting == "All Calls":
+		return True
+	return setting == "Voice Calls" and call_type == "Voice"
+
+
+def retention_cutoff(now, days):
+	"""Rows created before this time are deleted; None keeps everything (0 or empty days)."""
+	try:
+		days = int(days or 0)
+	except (TypeError, ValueError):
+		return None
+	if days <= 0:
+		return None
+	return now - timedelta(days=days)
+
+
+def users_in_messages(rows):
+	"""Everyone a group's messages name: the senders and the people in event lines, so the panel
+	can show names even for people who have left."""
+	users = set()
+	for row in rows:
+		users.add(row.get("sender"))
+		if row.get("message_type") != SYSTEM:
+			continue
+		try:
+			data = json.loads(row.get("content") or "{}")
+		except ValueError:
+			continue
+		if isinstance(data, dict):
+			users.add(data.get("by"))
+			users.update(u for u in data.get("users") or [] if isinstance(u, str))
+	return sorted(u for u in users if u)

@@ -483,3 +483,86 @@
 	.ic-statusbar, .ic-home-bar { display: none; }
 	.ic-call { inset: 0; }
 }
+
+/* ---------------------------------------------------------------- phase 2 */
+
+/* two badges: red for missed calls, blue for unread messages */
+.ic-badge-msg { background: var(--blue-500, #3b82f6); }
+.ic-nav-btn .ic-badge-msg { top: auto; bottom: -6px; }
+.ic-sidebar-call .ic-badge + .ic-badge { margin-inline-start: 3px; }
+.ic-tab[data-tab="messages"] .ic-tab-badge { background: var(--ic-blue); }
+
+/* Do Not Disturb */
+.ic-dnd { margin-inline-start: auto; }
+.ic-dnd + .ic-close { margin-inline-start: 0; }
+.ic-dnd.is-on { color: #7c3aed !important; background: rgba(124, 58, 237, 0.12); }
+.ic-dnd-mark { display: inline-flex; flex: none; color: #7c3aed; }
+.ic-dnd-mark .ic-svg { width: 13px; height: 13px; }
+
+/* the sheet (new group, add people, group info) takes the place of the list or the chat */
+.ic-sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ic-sheet[hidden] { display: none; }
+.ic-phone.has-sheet .ic-header, .ic-phone.has-sheet .ic-body, .ic-phone.has-sheet .ic-chat { display: none; }
+.ic-sheet-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.ic-sheet-body .ic-list { flex: none; overflow: visible; }
+.ic-sheet-footer { padding: 10px; border-top: 1px solid var(--ic-line); }
+.ic-primary, .ic-danger-btn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	width: 100%;
+	padding: 9px;
+	border-radius: 10px;
+	font-weight: 600;
+}
+.ic-primary { border: 0; background: var(--ic-green); color: #fff !important; }
+.ic-primary:disabled { opacity: 0.45; cursor: default; }
+.ic-danger-btn { border: 1px solid var(--ic-line); background: none; color: var(--ic-red) !important; }
+.ic-danger-btn .ic-svg { width: 16px; height: 16px; }
+.ic-danger { color: var(--ic-red) !important; }
+.ic-pick { cursor: pointer; }
+.ic-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--ic-green); }
+.ic-new-group {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 10px 14px;
+	border: 0;
+	border-bottom: 1px solid var(--ic-line);
+	background: none;
+	color: var(--ic-blue) !important;
+	font-weight: 600;
+	text-align: start;
+}
+.ic-new-group .ic-svg { width: 18px; height: 18px; }
+.ic-avatar-group { background: hsl(210 80% 94%); color: var(--ic-blue); }
+.ic-avatar-group .ic-svg { width: 18px; height: 18px; }
+[data-theme="dark"] .ic-avatar-group { background: hsl(210 35% 25%); color: hsl(210 90% 75%); }
+.ic-clickable { cursor: pointer; }
+
+/* group chat */
+.ic-sender { margin-bottom: 2px; color: hsl(var(--ic-hue, 210) 55% 42%); font-size: 11px; font-weight: 600; }
+[data-theme="dark"] .ic-sender { color: hsl(var(--ic-hue, 210) 70% 70%); }
+.ic-system { align-self: center; max-width: 92%; margin: 2px 0; text-align: center; }
+.ic-system span { display: inline-block; padding: 3px 10px; border-radius: 10px; background: var(--ic-bg); color: var(--ic-muted); font-size: 11.5px; line-height: 1.5; }
+.ic-composer-blocked { flex: 1; padding: 8px; color: var(--ic-muted); font-size: 12px; text-align: center; }
+
+/* call recording */
+.ic-rec-mark {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 10px;
+	padding: 3px 10px;
+	border-radius: 12px;
+	background: rgba(239, 68, 68, 0.92);
+	color: #fff;
+	font-size: 12px;
+	font-weight: 600;
+}
+.ic-rec-mark .ic-rec-dot { width: 8px; height: 8px; background: #fff; }
+.ic-rec-text { color: var(--ic-red); }
+.ic-recording-row { padding: 0 14px 8px; padding-inline-start: 58px; }
+.ic-recording-row audio { width: 100%; height: 32px; }

@@ -1,0 +1,76 @@
+{
+ "actions": [],
+ "creation": "2026-12-16 15:22:51.530336",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "effect",
+  "from_type",
+  "from_value",
+  "to_type",
+  "to_value"
+ ],
+ "fields": [
+  {
+   "fieldname": "effect",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Effect",
+   "options": "Allow\nDeny",
+   "reqd": 1,
+   "default": "Allow",
+   "columns": 1
+  },
+  {
+   "fieldname": "from_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "From",
+   "options": "Everyone\nUser\nRole\nDepartment",
+   "reqd": 1,
+   "default": "User",
+   "columns": 2
+  },
+  {
+   "fieldname": "from_value",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "label": "From Value",
+   "options": "from_type",
+   "depends_on": "eval:doc.from_type!=\"Everyone\"",
+   "mandatory_depends_on": "eval:doc.from_type!=\"Everyone\"",
+   "columns": 3
+  },
+  {
+   "fieldname": "to_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "To",
+   "options": "User\nRole\nDepartment",
+   "reqd": 1,
+   "default": "User",
+   "columns": 1
+  },
+  {
+   "fieldname": "to_value",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "label": "To Value",
+   "options": "to_type",
+   "reqd": 1,
+   "columns": 3
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-16 15:22:51.530365",
+ "modified_by": "Administrator",
+ "module": "Internal Call",
+ "name": "Internal Call Rule",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

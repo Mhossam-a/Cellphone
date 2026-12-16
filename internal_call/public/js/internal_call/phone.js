@@ -7,11 +7,17 @@ import { Ringtone } from "./ringtone.js";
 import { CallSession } from "./rtc.js";
 
 const API = "internal_call.api.";
-const HEARTBEAT_MS = 25000;
+// One heartbeat a minute per browser (whichever tab gets there first); the server counts a
+// person online for 150 s after the last one, so a missed beat does not show them offline.
+const HEARTBEAT_MS = 60000;
+const BEAT_TICK_MS = 15000;
+const BEAT_KEY = "internal_call_beat";
 const MAX_VOICE_SECONDS = 180;
 const EMOJIS = "😀 😂 😊 😍 🤩 😎 🙂 😉 🤔 😅 😢 😭 😡 👍 👎 👏 🙏 💪 👌 ✌️ 🤝 ❤️ 💔 🔥 🎉 ✅ ❌ ⭐ 📌 📎 ☕ 🌹 🌙 ☀️ 💯 👀".split(" ");
 
 const esc = L.escapeHtml;
+// Red: missed calls. Blue: unread messages.
+const BADGES = '<span class="ic-badge ic-badge-calls" hidden></span><span class="ic-badge ic-badge-msg" hidden></span>';
 
 function api(method, args) {
 	return frappe.xcall(API + method, args || {});
@@ -24,6 +30,10 @@ export class InternalPhone {
 		this.allowVideo = !!boot.allow_video;
 		this.clientId = L.newClientId();
 		this.unread = boot.unread || { messages: 0, missed_calls: 0 };
+		this.dnd = !!boot.do_not_disturb;
+		this.canCreateGroups = !!boot.can_create_groups;
+		this.maxGroup = boot.max_group_members || 50;
+		this.sheet = null;
 		this.people = {};
 		this.state = {
 			open: false,
@@ -49,6 +59,7 @@ export class InternalPhone {
 		this.bindPage();
 		this.startHeartbeat();
 		this.renderBadge();
+		this.announceMissed();
 	}
 
 	// ------------------------------------------------------------ mounting
@@ -77,7 +88,7 @@ export class InternalPhone {
 		button.className = "ic-nav-btn";
 		button.title = __("Internal Call");
 		button.setAttribute("aria-label", __("Internal Call"));
-		button.innerHTML = `${I.phone}<span class="ic-badge" hidden></span>`;
+		button.innerHTML = `${I.phone}${BADGES}`;
 		button.addEventListener("click", () => this.toggle());
 		return button;
 	}
@@ -107,7 +118,7 @@ export class InternalPhone {
 					standard: true,
 					type: "Button",
 					class: "ic-sidebar-call",
-					suffix: '<span class="ic-badge" hidden></span>',
+					suffix: BADGES,
 					onClick,
 				});
 				row = band.querySelector(".ic-sidebar-call");
@@ -121,7 +132,7 @@ export class InternalPhone {
 			row.innerHTML = `<div class="standard-sidebar-item"><a class="item-anchor" role="button" tabindex="0">
 				<span class="sidebar-item-icon">${I.phone}</span>
 				<span class="sidebar-item-label">${esc(__("Internal Call"))}</span>
-				<span class="sidebar-item-suffix"><span class="ic-badge" hidden></span></span>
+				<span class="sidebar-item-suffix">${BADGES}</span>
 			</a></div>`;
 			row.addEventListener("click", onClick);
 			band.appendChild(row);
@@ -155,10 +166,12 @@ export class InternalPhone {
 				<div class="ic-statusbar"><span class="ic-clock"></span><span class="ic-notch"></span>${I.status}</div>
 				<div class="ic-header">
 					<span class="ic-title">${I.phone}<span>${esc(__("Internal Call"))}</span></span>
+					<button type="button" class="ic-icon-btn ic-dnd" data-action="dnd">${I.moon}</button>
 					<button type="button" class="ic-icon-btn ic-close" data-action="close" title="${esc(__("Close"))}">${I.close}</button>
 				</div>
 				<div class="ic-body"></div>
 				<section class="ic-chat" hidden></section>
+				<section class="ic-sheet" hidden></section>
 				<nav class="ic-tabs">
 					${this.tabButton("keypad", I.keypad, __("Keypad"))}
 					${this.tabButton("contacts", I.user, __("Contacts"))}
@@ -188,6 +201,7 @@ export class InternalPhone {
 		root.addEventListener("keydown", (e) => this.onKeydown(e));
 		this.updateClock();
 		setInterval(() => this.updateClock(), 30000);
+		this.renderDnd();
 	}
 
 	tabButton(tab, icon, label) {
@@ -219,6 +233,7 @@ export class InternalPhone {
 		frappe.realtime.on("internal_call_signal", (p) => this.onSignal(p));
 		frappe.realtime.on("internal_call_message", (p) => this.onMessage(p));
 		frappe.realtime.on("internal_call_read", (p) => this.onRead(p));
+		frappe.realtime.on("internal_call_thread", (p) => this.onThread(p));
 		const socket = frappe.realtime.socket;
 		if (socket && typeof socket.on === "function") socket.on("connect", () => this.resync());
 	}
@@ -229,7 +244,7 @@ export class InternalPhone {
 		document.addEventListener("keydown", unlock, { once: true, capture: true });
 		document.addEventListener("visibilitychange", () => {
 			if (document.hidden) return;
-			this.beat();
+			this.maybeBeat();
 			if (this.chat && this.state.open) this.markRead();
 		});
 		window.addEventListener("pagehide", () => {
@@ -237,6 +252,19 @@ export class InternalPhone {
 			if (!c || !c.id || c.phase === "ended") return;
 			if (c.role === "callee" && c.phase === "incoming") return; // other tabs may still answer
 			this.beacon("end_call", { call: c.id, reason: "end", client_id: this.clientId });
+		});
+		// Another tab of this browser sent the heartbeat: take the counts it got.
+		window.addEventListener("storage", (e) => {
+			if (e.key !== BEAT_KEY || !e.newValue) return;
+			try {
+				const data = JSON.parse(e.newValue);
+				if (data && data.unread) {
+					this.unread = data.unread;
+					this.renderBadge();
+				}
+			} catch (err) {
+				// not ours
+			}
 		});
 		document.addEventListener("keydown", (e) => {
 			if (e.key === "Escape" && this.state.open && !(this.call && this.call.phase !== "ended")) this.close();
@@ -268,20 +296,43 @@ export class InternalPhone {
 	startHeartbeat() {
 		this.beat();
 		setInterval(() => {
-			this.beat();
-			if (this.state.open && this.state.tab === "contacts" && !this.chat) this.loadContacts(true);
-		}, HEARTBEAT_MS);
+			this.maybeBeat();
+			const stale = Date.now() - (this.contactsAt || 0) > HEARTBEAT_MS;
+			if (this.state.open && this.state.tab === "contacts" && !this.chat && !this.sheet && stale) this.loadContacts(true);
+		}, BEAT_TICK_MS);
+	}
+
+	// Only one tab of the browser talks to the server each minute; the others get the counts
+	// through the storage event above.
+	maybeBeat() {
+		let last = 0;
+		try {
+			last = (JSON.parse(localStorage.getItem(BEAT_KEY) || "{}") || {}).at || 0;
+		} catch (e) {
+			last = 0;
+		}
+		if (Date.now() - last >= HEARTBEAT_MS - 1000) this.beat();
 	}
 
 	beat() {
+		this.storeBeat(null);
 		return api("heartbeat")
 			.then((unread) => {
 				if (unread) {
 					this.unread = unread;
 					this.renderBadge();
+					this.storeBeat(unread);
 				}
 			})
 			.catch(() => {});
+	}
+
+	storeBeat(unread) {
+		try {
+			localStorage.setItem(BEAT_KEY, JSON.stringify({ at: Date.now(), unread }));
+		} catch (e) {
+			// private mode: every tab beats on its own
+		}
 	}
 
 	resync() {
@@ -292,14 +343,14 @@ export class InternalPhone {
 				.then((p) => this.onUpdate(p))
 				.catch(() => {});
 		}
-		if (this.chat) this.openChat(this.chat.user, true);
+		if (this.chat) this.openConversation(this.chatRef(this.chat), true);
 	}
 
 	// ------------------------------------------------------------ open / close / tabs
 
 	toggle() {
 		if (this.state.open) this.close();
-		else this.open();
+		else this.open(this.chat || this.sheet ? null : L.defaultTab(this.state.tab, this.unread));
 	}
 
 	open(tab) {
@@ -327,6 +378,7 @@ export class InternalPhone {
 	setTab(tab) {
 		this.state.tab = tab;
 		this.state.expanded = null;
+		if (this.sheet) this.closeSheet(true);
 		if (this.chat) this.closeChat();
 		this.renderTab();
 	}
@@ -356,21 +408,60 @@ export class InternalPhone {
 	renderBadge() {
 		const missed = this.unread.missed_calls || 0;
 		const messages = this.unread.messages || 0;
-		const total = missed + messages;
-		if (this.button) {
-			const badge = this.button.querySelector(".ic-badge");
-			badge.hidden = !total;
-			badge.textContent = total > 99 ? "99+" : String(total);
-			this.button.classList.toggle("is-in-call", !!(this.call && this.call.phase !== "ended"));
-		}
-		const set = (tab, count) => {
-			const el = this.root.querySelector(`.ic-tab[data-tab="${tab}"] .ic-tab-badge`);
+		const fill = (el, count) => {
 			if (!el) return;
 			el.hidden = !count;
 			el.textContent = count > 99 ? "99+" : String(count);
 		};
-		set("recents", missed);
-		set("messages", messages);
+		if (this.button) {
+			fill(this.button.querySelector(".ic-badge-calls"), missed);
+			fill(this.button.querySelector(".ic-badge-msg"), messages);
+			const parts = [__("Internal Call")];
+			if (missed) parts.push(__("{0} missed calls", [missed]));
+			if (messages) parts.push(__("{0} unread messages", [messages]));
+			this.button.title = parts.join(" · ");
+			this.button.classList.toggle("is-in-call", !!(this.call && this.call.phase !== "ended"));
+		}
+		fill(this.root.querySelector('.ic-tab[data-tab="recents"] .ic-tab-badge'), missed);
+		fill(this.root.querySelector('.ic-tab[data-tab="messages"] .ic-tab-badge'), messages);
+	}
+
+	// Missed calls while the person was away: say so once per browser session.
+	announceMissed() {
+		const count = this.unread.missed_calls || 0;
+		if (!count) return;
+		try {
+			if (sessionStorage.getItem("internal_call_missed_told") === String(count)) return;
+			sessionStorage.setItem("internal_call_missed_told", String(count));
+		} catch (e) {
+			// tell anyway
+		}
+		const message = count === 1 ? __("You have a missed call") : __("You have {0} missed calls", [count]);
+		frappe.show_alert({ message, indicator: "red" }, 8);
+	}
+
+	renderDnd() {
+		const button = this.$(".ic-dnd");
+		if (!button) return;
+		button.classList.toggle("is-on", this.dnd);
+		button.title = this.dnd ? __("Do Not Disturb is on: calls to you do not ring") : __("Do Not Disturb");
+		button.setAttribute("aria-pressed", this.dnd ? "true" : "false");
+	}
+
+	async toggleDnd() {
+		try {
+			const r = await api("set_do_not_disturb", { enabled: this.dnd ? 0 : 1 });
+			this.dnd = !!r.do_not_disturb;
+		} catch (e) {
+			return;
+		}
+		this.renderDnd();
+		frappe.show_alert({
+			message: this.dnd
+				? __("Do Not Disturb is on. Calls to you will not ring; they appear as missed.")
+				: __("Do Not Disturb is off."),
+			indicator: this.dnd ? "orange" : "green",
+		});
 	}
 
 	// ------------------------------------------------------------ small templates
@@ -419,6 +510,37 @@ export class InternalPhone {
 		return (this.people[user] && this.people[user].full_name) || user;
 	}
 
+	rememberNames(names) {
+		if (names) this.remember(Object.keys(names).map((user) => ({ user, full_name: names[user] })));
+	}
+
+	groupAvatar() {
+		return `<span class="ic-avatar ic-avatar-group">${I.users}</span>`;
+	}
+
+	dndMark(person) {
+		return person && person.dnd ? `<span class="ic-dnd-mark" title="${esc(__("Do Not Disturb"))}">${I.moon}</span>` : "";
+	}
+
+	joinNames(list) {
+		try {
+			return new Intl.ListFormat(this.locale(), { style: "long", type: "conjunction" }).format(list);
+		} catch (e) {
+			return list.join(", ");
+		}
+	}
+
+	// "Sara added Omar": stored as data, worded here in the reader's language.
+	systemText(m) {
+		const line = L.systemLine(
+			L.parseSystem(m.content),
+			this.me,
+			(user) => (user === this.me ? __("you") : this.nameOf(user)),
+			(list) => this.joinNames(list)
+		);
+		return __(line.key, line.args);
+	}
+
 	// ------------------------------------------------------------ keypad
 
 	keypadHtml() {
@@ -455,7 +577,7 @@ export class InternalPhone {
 			.map(
 				(c) => `<div class="ic-row ic-match ${c.user === this.state.selected ? "is-selected" : ""}" data-action="select-match" data-user="${esc(c.user)}">
 					${this.avatar(c.full_name, c.user, c.online)}
-					<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(c.full_name)}</span>${c.employee ? `<span class="ic-chip">#${esc(c.employee)}</span>` : ""}</div>
+					<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(c.full_name)}</span>${this.dndMark(c)}${c.employee ? `<span class="ic-chip">#${esc(c.employee)}</span>` : ""}</div>
 					<div class="ic-row-sub">${esc(c.user)}</div></div>
 				</div>`
 			)
@@ -517,7 +639,7 @@ export class InternalPhone {
 					: "";
 				return `<div class="ic-row ic-contact ${open ? "is-open" : ""}" data-action="toggle-contact" data-user="${esc(c.user)}">
 						${this.avatar(c.full_name, c.user)}
-						<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(c.full_name)}</span>${c.employee ? `<span class="ic-chip">#${esc(c.employee)}</span>` : ""}</div>
+						<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(c.full_name)}</span>${this.dndMark(c)}${c.employee ? `<span class="ic-chip">#${esc(c.employee)}</span>` : ""}</div>
 						<div class="ic-row-sub">${esc(c.designation || c.user)}</div></div>
 						<i class="ic-dot ${c.online ? "is-online" : ""}" title="${esc(c.online ? __("Online") : __("Offline"))}"></i>
 					</div>${actions}`;
@@ -539,6 +661,7 @@ export class InternalPhone {
 				api("get_contacts", { search: query, online_only: this.state.onlineOnly ? 1 : 0 })
 					.then((list) => {
 						this.state.contactsLoading = false;
+						this.contactsAt = Date.now();
 						if (this.state.search.trim() !== query) return;
 						this.remember(list);
 						this.state.contacts = list || [];
@@ -584,14 +707,18 @@ export class InternalPhone {
 						? ` · ${L.formatDuration(r.duration)}`
 						: "";
 				const kind = r.call_type === "Video" ? ` · ${esc(__("Video"))}` : "";
+				const recorded = r.recorded ? ` · <span class="ic-rec-text">${esc(__("Recorded"))}</span>` : "";
+				const player = r.recording
+					? `<div class="ic-recording-row" data-action="noop"><audio controls preload="none" src="${esc(r.recording)}"></audio></div>`
+					: "";
 				return `<div class="ic-row ic-recent" data-action="call" data-user="${esc(r.counterpart)}" data-video="${r.call_type === "Video" ? 1 : 0}" title="${esc(__("Call back"))}">
 						${this.avatar(r.counterpart_name, r.counterpart)}
 						<div class="ic-row-main"><div class="ic-row-title ${r.missed ? "is-missed" : ""}"><span class="ic-name" dir="auto">${esc(r.counterpart_name)}</span></div>
-						<div class="ic-row-sub ${r.missed ? "is-missed" : ""}"><span class="ic-dir">${arrow}</span>${esc(__(r.status))}${extra}${kind}</div></div>
+						<div class="ic-row-sub ${r.missed ? "is-missed" : ""}"><span class="ic-dir">${arrow}</span>${esc(__(r.status))}${extra}${kind}${recorded}</div></div>
 						<span class="ic-time">${esc(this.ago(r.creation))}</span>
 						<button type="button" class="ic-icon-btn" data-action="open-chat" data-user="${esc(r.counterpart)}" title="${esc(__("Message"))}">${I.chat}</button>
 						<button type="button" class="ic-icon-btn" data-action="call-info" data-call="${esc(r.name)}" title="${esc(__("Details"))}">${I.info}</button>
-					</div>`;
+					</div>${player}`;
 			})
 			.join("");
 	}
@@ -604,50 +731,129 @@ export class InternalPhone {
 				this.state.conversations = rows || [];
 				this.remember(rows);
 				const box = this.$(".ic-conversations");
-				if (box && this.state.tab === "messages" && !this.chat) box.innerHTML = this.conversationsHtml();
+				if (box && this.state.tab === "messages" && !this.chat && !this.sheet) box.innerHTML = this.conversationsHtml();
 			})
 			.catch(() => {});
 	}
 
 	conversationsHtml() {
 		const rows = this.state.conversations;
+		const newGroup = this.canCreateGroups
+			? `<button type="button" class="ic-new-group" data-action="new-group">${I.users}<span>${esc(__("New group"))}</span></button>`
+			: "";
 		if (!rows.length) {
-			return `<div class="ic-empty">${esc(__("No messages yet"))}<br><button type="button" class="ic-link" data-action="tab" data-tab="contacts">${esc(__("Start from Contacts"))}</button></div>`;
+			return `${newGroup}<div class="ic-empty">${esc(__("No messages yet"))}<br><button type="button" class="ic-link" data-action="tab" data-tab="contacts">${esc(__("Start from Contacts"))}</button></div>`;
 		}
-		return rows
-			.map((r) => {
-				const mine = r.last && r.last.sender === this.me;
-				const ticks = mine ? `<span class="ic-ticks ${r.last.read_at ? "is-read" : ""}">${r.last.read_at ? I.checks : I.check}</span>` : "";
-				return `<div class="ic-row ic-conversation" data-action="open-chat" data-user="${esc(r.user)}">
-						${this.avatar(r.full_name, r.user, r.online)}
-						<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(r.full_name)}</span><span class="ic-time">${esc(this.ago(r.last && r.last.creation))}</span></div>
-						<div class="ic-row-sub">${ticks}<span class="ic-preview" dir="auto">${esc(r.preview)}</span>${r.unread ? `<i class="ic-count">${r.unread}</i>` : ""}</div></div>
-					</div>`;
-			})
-			.join("");
+		return (
+			newGroup +
+			rows
+				.map((r) => {
+					const group = r.type === "Group";
+					const last = r.last;
+					const system = last && last.message_type === "System";
+					const mine = last && last.sender === this.me;
+					const ticks =
+						mine && !group && !system
+							? `<span class="ic-ticks ${last.read_at ? "is-read" : ""}">${last.read_at ? I.checks : I.check}</span>`
+							: "";
+					let preview = r.preview || "";
+					if (system) preview = this.systemText(last);
+					else if (group && last) preview = `${mine ? __("You") : String(r.last_sender_name || "").split(" ")[0]}: ${preview}`;
+					const open = group
+						? `data-action="open-thread" data-thread="${esc(r.thread)}"`
+						: `data-action="open-chat" data-user="${esc(r.user)}"`;
+					return `<div class="ic-row ic-conversation" ${open}>
+							${group ? this.groupAvatar() : this.avatar(r.full_name, r.user, r.online)}
+							<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(r.full_name)}</span>${this.dndMark(r)}<span class="ic-time">${esc(this.ago(last && last.creation))}</span></div>
+							<div class="ic-row-sub">${ticks}<span class="ic-preview" dir="auto">${esc(preview)}</span>${r.unread ? `<i class="ic-count">${r.unread}</i>` : ""}</div></div>
+						</div>`;
+				})
+				.join("")
+		);
 	}
 
 	// ------------------------------------------------------------ chat
 
-	async openChat(user, keepScroll) {
+	openChat(user, keepScroll) {
 		if (!user || user === this.me) return;
+		return this.openConversation({ user }, keepScroll);
+	}
+
+	openThread(thread, keepScroll) {
+		if (!thread) return;
+		return this.openConversation({ thread }, keepScroll);
+	}
+
+	chatRef(c) {
+		return c.group ? { thread: c.thread } : { user: c.user };
+	}
+
+	chatArgs(c) {
+		return c.group ? { thread: c.thread } : { with_user: c.user };
+	}
+
+	sendArgs(c) {
+		return c.group ? { thread: c.thread } : { to_user: c.user };
+	}
+
+	isChat(ref) {
+		const c = this.chat;
+		if (!c || !ref) return false;
+		return ref.thread ? c.group && c.thread === ref.thread : !c.group && c.user === ref.user;
+	}
+
+	async openConversation(ref, keepScroll) {
 		if (!this.state.open) this.open();
-		const same = this.chat && this.chat.user === user;
-		if (!same) {
-			this.chat = { user, full_name: this.nameOf(user), online: !!(this.people[user] || {}).online, messages: [], has_more: false, loading: true };
+		if (this.sheet) this.closeSheet(true);
+		if (!this.isChat(ref)) {
+			if (this.chat) this.closeChat(true);
+			const known = ref.user
+				? this.people[ref.user] || {}
+				: this.state.conversations.find((r) => r.thread === ref.thread) || {};
+			this.chat = {
+				user: ref.user || null,
+				thread: ref.thread || null,
+				group: !!ref.thread,
+				full_name: ref.user ? this.nameOf(ref.user) : known.full_name || __("Group"),
+				online: !!known.online,
+				dnd: !!known.dnd,
+				can_send: true,
+				members: [],
+				messages: [],
+				has_more: false,
+				loading: true,
+				unseen: true,
+			};
 			this.showChat();
 		}
+		const c = this.chat;
 		try {
-			const r = await api("get_messages", { with_user: user });
-			if (!this.chat || this.chat.user !== user) return;
-			Object.assign(this.chat, { full_name: r.full_name, online: r.online, messages: r.messages || [], has_more: r.has_more, loading: false });
-			this.remember([{ user, full_name: r.full_name, online: r.online }]);
+			const r = await api("get_messages", this.chatArgs(c));
+			if (this.chat !== c) return;
+			Object.assign(c, {
+				thread: r.thread,
+				full_name: r.full_name,
+				online: !!r.online,
+				dnd: !!r.dnd,
+				can_send: !!r.can_send,
+				title: r.title,
+				members: r.members || [],
+				is_admin: !!r.is_admin,
+				read_upto: r.read_upto,
+				messages: r.messages || [],
+				has_more: r.has_more,
+				loading: false,
+			});
+			if (c.user) this.remember([{ user: c.user, full_name: r.full_name, online: r.online, dnd: r.dnd }]);
+			this.remember(c.members);
+			this.rememberNames(r.names);
 			this.renderChatHeader();
 			this.renderChatBody();
+			if (c.blockedShown !== !c.can_send) this.renderComposer();
 			if (!keepScroll) this.scrollChat(true);
 			this.markRead();
 		} catch (e) {
-			if (this.chat && this.chat.user === user) this.chat.loading = false;
+			if (this.chat === c) c.loading = false;
 		}
 	}
 
@@ -667,27 +873,41 @@ export class InternalPhone {
 		setTimeout(() => this.$(".ic-composer-input")?.focus(), 50);
 	}
 
-	closeChat() {
+	closeChat(quiet) {
 		if (this.rec) this.stopRecording(true);
+		if (this.sheet) this.closeSheet(true);
 		this.chat = null;
 		const box = this.$(".ic-chat");
 		box.hidden = true;
 		box.innerHTML = "";
 		this.root.classList.remove("has-chat");
-		if (this.state.tab === "messages") this.loadConversations();
+		if (!quiet && this.state.tab === "messages") this.loadConversations();
 	}
 
 	renderChatHeader() {
 		const c = this.chat;
 		const header = this.$(".ic-chat-header");
 		if (!c || !header) return;
-		header.innerHTML = `
-			<button type="button" class="ic-icon-btn" data-action="close-chat" title="${esc(__("Back"))}">${I.back}</button>
+		const back = `<button type="button" class="ic-icon-btn" data-action="close-chat" title="${esc(__("Back"))}">${I.back}</button>`;
+		if (c.group) {
+			const count = (c.members || []).length;
+			header.innerHTML = `${back}
+				${this.groupAvatar()}
+				<div class="ic-chat-who ic-clickable" data-action="group-info"><div class="ic-name" dir="auto">${esc(c.full_name)}</div>
+				<div class="ic-presence-text">${esc(count ? __("{0} members", [count]) : "")}</div></div>
+				<button type="button" class="ic-icon-btn" data-action="group-info" title="${esc(__("Group info"))}">${I.info}</button>`;
+			return;
+		}
+		const status = c.dnd ? __("Do Not Disturb") : c.online ? __("Online") : __("Offline");
+		const calls = c.can_send
+			? `${this.allowVideo ? `<button type="button" class="ic-icon-btn ic-green-text" data-action="call" data-user="${esc(c.user)}" data-video="1" title="${esc(__("Video call"))}">${I.video}</button>` : ""}
+				<button type="button" class="ic-icon-btn ic-green-text" data-action="call" data-user="${esc(c.user)}" data-video="0" title="${esc(__("Call"))}">${I.phone}</button>`
+			: "";
+		header.innerHTML = `${back}
 			${this.avatar(c.full_name, c.user)}
 			<div class="ic-chat-who"><div class="ic-name" dir="auto">${esc(c.full_name)}</div>
-			<div class="ic-presence-text ${c.online ? "is-online" : ""}">${esc(c.online ? __("Online") : __("Offline"))}</div></div>
-			${this.allowVideo ? `<button type="button" class="ic-icon-btn ic-green-text" data-action="call" data-user="${esc(c.user)}" data-video="1" title="${esc(__("Video call"))}">${I.video}</button>` : ""}
-			<button type="button" class="ic-icon-btn ic-green-text" data-action="call" data-user="${esc(c.user)}" data-video="0" title="${esc(__("Call"))}">${I.phone}</button>`;
+			<div class="ic-presence-text ${c.online && !c.dnd ? "is-online" : ""}">${esc(status)}</div></div>
+			${calls}`;
 	}
 
 	renderChatBody() {
@@ -719,6 +939,11 @@ export class InternalPhone {
 	}
 
 	messageHtml(m) {
+		if (m.message_type === "System") {
+			return `<div class="ic-system" data-msg="${esc(m.name)}"><span dir="auto">${esc(this.systemText(m))}</span></div>`;
+		}
+		const c = this.chat;
+		const group = !!(c && c.group);
 		const mine = m.sender === this.me;
 		let content = "";
 		if (m.message_type === "Voice" && m.attachment) {
@@ -729,17 +954,33 @@ export class InternalPhone {
 				: `<a class="ic-file-chip" href="${esc(m.attachment)}" target="_blank" rel="noopener">${I.file}<span dir="auto">${esc(m.file_name || __("File"))}</span></a>`;
 		} else if (m.uploading) {
 			content = `<span class="ic-muted">${esc(__("Uploading..."))}</span>`;
+		} else if ((m.message_type === "File" || m.message_type === "Voice") && !m.pending && !m.failed) {
+			// removed by the retention setting
+			content = `<span class="ic-muted">${esc(__("Attachment deleted"))}</span>`;
 		}
 		if (m.content) content += `<div class="ic-text" dir="auto">${esc(m.content).replace(/\n/g, "<br>")}</div>`;
+		const who = group && !mine ? `<div class="ic-sender" style="--ic-hue:${L.hueFor(m.sender)}" dir="auto">${esc(this.nameOf(m.sender))}</div>` : "";
 		let status = "";
 		if (mine) {
+			const read = group ? L.notAfter(m.creation, c.read_upto) : !!m.read_at;
+			const readTitle = group ? __("Read by everyone") : __("Read");
 			if (m.failed) status = `<span class="ic-failed" title="${esc(__("Not sent"))}">!</span>`;
 			else if (m.pending) status = `<span class="ic-ticks">${I.clock}</span>`;
-			else status = `<span class="ic-ticks ${m.read_at ? "is-read" : ""}" title="${esc(m.read_at ? __("Read") : __("Sent"))}">${m.read_at ? I.checks : I.check}</span>`;
+			else status = `<span class="ic-ticks ${read ? "is-read" : ""}" title="${esc(read ? readTitle : __("Sent"))}">${read ? I.checks : I.check}</span>`;
 		}
 		return `<div class="ic-msg ${mine ? "is-mine" : ""}" data-msg="${esc(m.name)}">
-				<div class="ic-bubble">${content}<div class="ic-meta"><span>${esc(this.timeOf(m))}</span>${status}</div></div>
+				<div class="ic-bubble">${who}${content}<div class="ic-meta"><span>${esc(this.timeOf(m))}</span>${status}</div></div>
 			</div>`;
+	}
+
+	refreshMine() {
+		const c = this.chat;
+		if (!c) return;
+		for (const m of c.messages) {
+			if (m.sender !== this.me || m.pending || m.failed) continue;
+			const el = this.root.querySelector(`[data-msg="${CSS.escape(m.name)}"]`);
+			if (el) el.outerHTML = this.messageHtml(m);
+		}
 	}
 
 	upsertMessage(m) {
@@ -778,8 +1019,9 @@ export class InternalPhone {
 		const body = this.$(".ic-chat-body");
 		const before = c.messages.find((m) => !m.pending && m.creation);
 		if (!before) return;
-		const r = await api("get_messages", { with_user: c.user, before: before.creation }).catch(() => null);
-		if (!r || !this.chat || this.chat.user !== c.user) return;
+		const r = await api("get_messages", Object.assign(this.chatArgs(c), { before: before.creation })).catch(() => null);
+		if (!r || this.chat !== c) return;
+		this.rememberNames(r.names);
 		const height = body.scrollHeight;
 		c.messages = (r.messages || []).concat(c.messages);
 		c.has_more = r.has_more;
@@ -790,20 +1032,35 @@ export class InternalPhone {
 	markRead() {
 		const c = this.chat;
 		if (!c || document.hidden || !this.state.open) return;
+		const done = (unread) => {
+			this.unread = unread;
+			this.renderBadge();
+		};
+		if (c.group) {
+			if (!c.unseen || !c.thread) return;
+			c.unseen = false;
+			api("mark_read", { thread: c.thread })
+				.then(done)
+				.catch(() => (c.unseen = true));
+			return;
+		}
 		const hasUnread = c.messages.some((m) => m.sender === c.user && !m.read_at);
 		if (!hasUnread && !this.unread.messages) return;
 		for (const m of c.messages) if (m.sender === c.user && !m.read_at) m.read_at = "now";
 		api("mark_read", { with_user: c.user })
-			.then((unread) => {
-				this.unread = unread;
-				this.renderBadge();
-			})
+			.then(done)
 			.catch(() => {});
 	}
 
 	renderComposer() {
 		const box = this.$(".ic-composer");
 		if (!box) return;
+		const c = this.chat;
+		if (c) c.blockedShown = !c.can_send;
+		if (c && !c.can_send) {
+			box.innerHTML = `<div class="ic-composer-blocked">${esc(__("You cannot message this person."))}</div>`;
+			return;
+		}
 		if (this.rec) {
 			box.innerHTML = `<button type="button" class="ic-icon-btn" data-action="cancel-recording" title="${esc(__("Cancel"))}">${I.trash}</button>
 				<div class="ic-recording"><i class="ic-rec-dot"></i><span class="ic-rec-time">${L.formatDuration((Date.now() - this.rec.started) / 1000)}</span><span>${esc(__("Recording..."))}</span></div>
@@ -841,13 +1098,17 @@ export class InternalPhone {
 			client_ref: ref,
 			sender: this.me,
 			receiver: c.user,
+			thread: c.thread,
 			message_type: "Text",
 			content: text,
 			_local: new Date(),
 			pending: true,
 		});
 		try {
-			const saved = await api("send_message", { to_user: c.user, content: text, message_type: "Text", client_ref: ref });
+			const saved = await api(
+				"send_message",
+				Object.assign(this.sendArgs(c), { content: text, message_type: "Text", client_ref: ref })
+			);
 			this.upsertMessage(Object.assign(saved, { pending: false, _local: null }));
 		} catch (e) {
 			this.upsertMessage({ name: `tmp-${ref}`, client_ref: ref, pending: false, failed: true });
@@ -883,6 +1144,7 @@ export class InternalPhone {
 			client_ref: ref,
 			sender: this.me,
 			receiver: c.user,
+			thread: c.thread,
 			message_type: type,
 			_local: new Date(),
 			pending: true,
@@ -891,13 +1153,15 @@ export class InternalPhone {
 		this.upsertMessage(placeholder);
 		try {
 			const uploaded = await this.upload(file, file.name || `voice-${Date.now()}.webm`);
-			const saved = await api("send_message", {
-				to_user: c.user,
-				message_type: type,
-				file_url: uploaded.file_url,
-				voice_duration: voiceSeconds || 0,
-				client_ref: ref,
-			});
+			const saved = await api(
+				"send_message",
+				Object.assign(this.sendArgs(c), {
+					message_type: type,
+					file_url: uploaded.file_url,
+					voice_duration: voiceSeconds || 0,
+					client_ref: ref,
+				})
+			);
 			this.upsertMessage(Object.assign(saved, { pending: false, uploading: false, _local: null }));
 		} catch (e) {
 			this.upsertMessage({ name: `tmp-${ref}`, client_ref: ref, pending: false, uploading: false, failed: true });
@@ -1006,6 +1270,7 @@ export class InternalPhone {
 			return;
 		}
 		c.id = r.call;
+		c.recorded = !!r.recorded;
 		if (this.call !== c || c.phase === "ended") {
 			// hung up while the server was creating the call
 			api("end_call", { call: r.call, reason: "end", client_id: this.clientId }).catch(() => {});
@@ -1018,7 +1283,7 @@ export class InternalPhone {
 			this.renderCall();
 			for (const p of this.earlyUpdates || []) if (p.call === c.id) this.onUpdate(p);
 		} else {
-			this.finishCall(c, r.result === "busy" ? "Busy" : "Offline");
+			this.finishCall(c, r.result === "busy" ? "Busy" : r.result === "dnd" ? "DND" : "Offline");
 		}
 		this.earlyUpdates = [];
 	}
@@ -1040,6 +1305,7 @@ export class InternalPhone {
 			peer: p.caller,
 			peerName: p.caller_name || this.nameOf(p.caller),
 			video,
+			recorded: !!p.recorded,
 			phase: "incoming",
 			label: video ? __("Incoming video call") : __("Incoming voice call"),
 		};
@@ -1137,6 +1403,7 @@ export class InternalPhone {
 				c.phase = "active";
 				c.startedAt = Date.now();
 				c.tick = setInterval(() => this.renderCallInfo(), 1000);
+				if (c.role === "caller" && c.recorded) this.startTape(c);
 			}
 			c.label = "";
 			this.renderCall();
@@ -1168,6 +1435,7 @@ export class InternalPhone {
 		clearTimeout(c.timer);
 		clearTimeout(c.reconnect);
 		clearInterval(c.tick);
+		this.stopTape(c);
 		if (c.session) c.session.close();
 		c.session = null;
 		c.duration = duration || (c.startedAt ? Math.round((Date.now() - c.startedAt) / 1000) : 0);
@@ -1228,6 +1496,7 @@ export class InternalPhone {
 			audio.play().catch(() => {});
 		}
 		c.remoteVideo = hasVideo;
+		this.addToTape(c, stream);
 		stream.onaddtrack = () => this.attachRemote(stream);
 		this.renderCall();
 	}
@@ -1280,7 +1549,91 @@ export class InternalPhone {
 		} else {
 			line = c.label;
 		}
-		info.innerHTML = `${this.avatar(c.peerName, c.peer)}<div class="ic-call-name" dir="auto">${esc(c.peerName)}</div><div class="ic-call-status">${esc(line)}</div>`;
+		const tape =
+			c.recorded && c.phase !== "ended"
+				? `<div class="ic-rec-mark"><i class="ic-rec-dot"></i><span>${esc(c.phase === "active" ? __("Recording") : __("This call will be recorded"))}</span></div>`
+				: "";
+		info.innerHTML = `${this.avatar(c.peerName, c.peer)}<div class="ic-call-name" dir="auto">${esc(c.peerName)}</div><div class="ic-call-status">${esc(line)}</div>${tape}`;
+	}
+
+	// ------------------------------------------------------------ call recording
+	// The caller's tab mixes both voices (audio only, even in a video call) and uploads the file
+	// when the call ends. If that tab is closed during the call, there is no recording.
+
+	startTape(c) {
+		const Ctx = window.AudioContext || window.webkitAudioContext;
+		if (c.tape || !c.session || !Ctx || !window.MediaRecorder) return;
+		try {
+			const ctx = new Ctx();
+			const tape = { ctx, dest: ctx.createMediaStreamDestination(), chunks: [], sources: [], streams: new Set() };
+			c.tape = tape;
+			this.addToTape(c, c.session.local);
+			if (c.session.remote) this.addToTape(c, c.session.remote);
+			const mime = L.pickRecorderMime((type) => MediaRecorder.isTypeSupported(type));
+			tape.recorder = new MediaRecorder(tape.dest.stream, mime ? { mimeType: mime } : undefined);
+			tape.mime = tape.recorder.mimeType || mime;
+			tape.recorder.ondataavailable = (e) => e.data && e.data.size && tape.chunks.push(e.data);
+			tape.recorder.onstop = () => this.saveTape(c, tape);
+			tape.started = Date.now();
+			tape.recorder.start(1000);
+		} catch (e) {
+			console.warn("Internal Call: the call could not be recorded", e);
+			c.tape = null;
+		}
+	}
+
+	addToTape(c, stream) {
+		const tape = c && c.tape;
+		if (!tape || !stream || tape.streams.has(stream) || !stream.getAudioTracks().length) return;
+		try {
+			const source = tape.ctx.createMediaStreamSource(stream);
+			source.connect(tape.dest);
+			tape.sources.push(source);
+			tape.streams.add(stream);
+		} catch (e) {
+			// this side stays out of the file
+		}
+	}
+
+	stopTape(c) {
+		const tape = c.tape;
+		if (!tape || tape.stopping) return;
+		tape.stopping = true;
+		try {
+			if (tape.recorder && tape.recorder.state !== "inactive") tape.recorder.stop();
+			else this.closeTape(tape);
+		} catch (e) {
+			this.closeTape(tape);
+		}
+	}
+
+	closeTape(tape) {
+		for (const source of tape.sources) {
+			try {
+				source.disconnect();
+			} catch (e) {
+				// already gone
+			}
+		}
+		try {
+			tape.ctx.close();
+		} catch (e) {
+			// already closed
+		}
+	}
+
+	async saveTape(c, tape) {
+		this.closeTape(tape);
+		if (!c.id || !tape.chunks.length || Date.now() - tape.started < 1000) return;
+		const blob = new Blob(tape.chunks, { type: tape.mime || "audio/webm" });
+		try {
+			const file = new File([blob], `call-${c.id}.${L.extForMime(tape.mime)}`, { type: blob.type });
+			const uploaded = await this.upload(file, file.name);
+			await api("attach_recording", { call: c.id, file_url: uploaded.file_url });
+			if (this.state.open && this.state.tab === "recents") this.loadRecents();
+		} catch (e) {
+			frappe.show_alert({ message: __("The call recording could not be saved."), indicator: "red" });
+		}
 	}
 
 	toggleMute() {
@@ -1313,40 +1666,296 @@ export class InternalPhone {
 	// ------------------------------------------------------------ realtime: messages
 
 	onMessage(m) {
-		const other = m.sender === this.me ? m.receiver : m.sender;
+		this.rememberNames(m.names);
+		const group = m.thread_type === "Group";
 		const fromOther = m.sender !== this.me;
-		const chatOpen = this.chat && this.chat.user === other;
+		const system = m.message_type === "System";
+		const c = this.chat;
+		const chatOpen = !!c && (group ? c.group && c.thread === m.thread : !c.group && c.user === (fromOther ? m.sender : m.receiver));
 		if (chatOpen) {
 			this.upsertMessage(Object.assign({}, m, { pending: false, _local: null }));
+			if (system) this.refreshGroup();
 		}
 		const seenNow = chatOpen && this.state.open && !document.hidden;
-		if (fromOther) {
+		if (fromOther && !system) {
 			this.remember([{ user: m.sender, full_name: m.sender_name }]);
+			if (chatOpen && group) c.unseen = true;
 			if (seenNow) {
 				this.markRead();
 			} else {
 				this.unread.messages = (this.unread.messages || 0) + 1;
 				this.renderBadge();
-				this.notify(m.sender_name || m.sender, m.content || (m.message_type === "Voice" ? "🎤" : "📎"), `ic-msg-${other}`);
+				const text = m.content || (m.message_type === "Voice" ? "🎤" : "📎");
+				const sender = m.sender_name || m.sender;
+				this.notify(group ? m.title || __("Group") : sender, group ? `${sender}: ${text}` : text, `ic-msg-${group ? m.thread : m.sender}`);
 			}
 		}
-		if (this.state.open && this.state.tab === "messages" && !this.chat) this.loadConversations();
+		if (this.state.open && this.state.tab === "messages" && !this.chat && !this.sheet) this.loadConversations();
 	}
 
 	onRead(p) {
 		if (p.by === this.me) {
-			this.beat(); // read in another tab: refresh the counts
+			this.beat(); // read here or in another tab: refresh the counts
 			return;
 		}
 		const c = this.chat;
-		if (!c || c.user !== p.by) return;
+		if (!c) return;
+		if (c.group) {
+			if (p.thread !== c.thread || p.read_upto === undefined) return;
+			c.read_upto = p.read_upto;
+			this.refreshMine();
+			return;
+		}
+		if (c.user !== p.by) return;
 		for (const m of c.messages) {
-			if (m.sender === this.me && !m.read_at) {
-				m.read_at = p.read_at;
-				const el = this.root.querySelector(`[data-msg="${CSS.escape(m.name)}"]`);
-				if (el) el.outerHTML = this.messageHtml(m);
+			if (m.sender === this.me && !m.read_at) m.read_at = p.read_at;
+		}
+		this.refreshMine();
+	}
+
+	// Removed from a group, or left it in another tab.
+	onThread(p) {
+		if (!p || !p.removed) return;
+		const c = this.chat;
+		if (c && c.group && c.thread === p.thread) {
+			this.closeChat();
+			frappe.show_alert({ message: __("You are no longer in this group."), indicator: "orange" });
+		}
+		this.beat();
+		if (this.state.open && this.state.tab === "messages" && !this.chat && !this.sheet) this.loadConversations();
+	}
+
+	// ------------------------------------------------------------ groups
+
+	applyGroup(g) {
+		const c = this.chat;
+		if (!g || !c || !c.group || c.thread !== g.thread) return;
+		Object.assign(c, { full_name: g.title, title: g.title, members: g.members || [], is_admin: !!g.is_admin });
+		this.remember(c.members);
+		this.renderChatHeader();
+		if (this.sheet && this.sheet.kind === "group-info") this.renderSheet();
+	}
+
+	refreshGroup() {
+		const c = this.chat;
+		if (!c || !c.group || !c.thread) return;
+		api("get_group", { thread: c.thread })
+			.then((g) => this.applyGroup(g))
+			.catch(() => {});
+	}
+
+	openSheet(sheet) {
+		this.sheet = Object.assign({ picked: new Set(), search: "", contacts: [], loading: false }, sheet);
+		const box = this.$(".ic-sheet");
+		box.hidden = false;
+		this.root.classList.add("has-sheet");
+		this.renderSheet();
+		if (sheet.kind !== "group-info") this.loadPickList();
+	}
+
+	closeSheet(noBack) {
+		const back = !noBack && this.sheet && this.sheet.back;
+		this.sheet = null;
+		const box = this.$(".ic-sheet");
+		box.hidden = true;
+		box.innerHTML = "";
+		this.root.classList.remove("has-sheet");
+		if (back && this.chat && this.chat.group) return this.openSheet({ kind: back });
+		if (!this.chat && this.state.tab === "messages") this.loadConversations();
+	}
+
+	openGroupInfo() {
+		const c = this.chat;
+		if (!c || !c.group) return;
+		this.openSheet({ kind: "group-info" });
+		this.refreshGroup();
+	}
+
+	renderSheet() {
+		const s = this.sheet;
+		const box = this.$(".ic-sheet");
+		if (!s || !box) return;
+		if (s.kind === "group-info") {
+			box.innerHTML = this.groupInfoHtml();
+			return;
+		}
+		const creating = s.kind === "new-group";
+		box.innerHTML = `
+			<div class="ic-chat-header">
+				<button type="button" class="ic-icon-btn" data-action="close-sheet" title="${esc(__("Back"))}">${I.back}</button>
+				${this.groupAvatar()}
+				<div class="ic-chat-who"><div class="ic-name">${esc(creating ? __("New group") : __("Add people"))}</div>
+				<div class="ic-presence-text ic-pick-count"></div></div>
+			</div>
+			<div class="ic-sheet-body">
+				${creating ? `<input class="ic-dial ic-group-title" data-input="group-title" value="${esc(s.title || "")}" maxlength="140" placeholder="${esc(__("Group name"))}" dir="auto" autocomplete="off">` : ""}
+				<label class="ic-search">${I.search}<input data-input="pick-search" value="${esc(s.search)}" placeholder="${esc(__("Employee no., name or email"))}" autocomplete="off" dir="auto"></label>
+				<div class="ic-list ic-pick-list">${this.pickListHtml()}</div>
+			</div>
+			<div class="ic-sheet-footer"><button type="button" class="ic-primary" data-action="pick-done">${esc(creating ? __("Create group") : __("Add"))}</button></div>`;
+		this.renderPickCount();
+		setTimeout(() => this.$(creating ? ".ic-group-title" : '[data-input="pick-search"]')?.focus(), 50);
+	}
+
+	pickListHtml() {
+		const s = this.sheet;
+		if (s.loading && !s.contacts.length) return this.loadingHtml();
+		const skip = new Set(s.exclude || []);
+		const list = s.contacts.filter((c) => !skip.has(c.user));
+		if (!list.length) return `<div class="ic-empty">${esc(__("No one found"))}</div>`;
+		return list
+			.map(
+				(c) => `<label class="ic-row ic-pick">
+					<input type="checkbox" data-input="pick" value="${esc(c.user)}" ${s.picked.has(c.user) ? "checked" : ""}>
+					${this.avatar(c.full_name, c.user, c.online)}
+					<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(c.full_name)}</span>${c.employee ? `<span class="ic-chip">#${esc(c.employee)}</span>` : ""}</div>
+					<div class="ic-row-sub">${esc(c.designation || c.user)}</div></div>
+				</label>`
+			)
+			.join("");
+	}
+
+	renderPickCount() {
+		const s = this.sheet;
+		if (!s) return;
+		const count = s.picked.size;
+		const label = this.$(".ic-pick-count");
+		if (label) label.textContent = count ? __("{0} selected", [count]) : __("Choose people");
+		const done = this.$('[data-action="pick-done"]');
+		if (done) done.disabled = !count;
+	}
+
+	loadPickList() {
+		const s = this.sheet;
+		if (!s) return;
+		clearTimeout(this.pickTimer);
+		const query = s.search.trim();
+		s.loading = true;
+		this.pickTimer = setTimeout(
+			() => {
+				api("get_contacts", { search: query, limit: 200 })
+					.then((list) => {
+						if (this.sheet !== s || s.search.trim() !== query) return;
+						s.loading = false;
+						s.contacts = list || [];
+						this.remember(list);
+						const box = this.$(".ic-pick-list");
+						if (box) box.innerHTML = this.pickListHtml();
+					})
+					.catch(() => (s.loading = false));
+			},
+			query ? 200 : 0
+		);
+	}
+
+	async pickDone(button) {
+		const s = this.sheet;
+		if (!s || !s.picked.size) return;
+		const users = [...s.picked];
+		if (s.kind === "new-group") {
+			const title = (s.title || "").trim();
+			if (!title) {
+				frappe.show_alert({ message: __("Give the group a name."), indicator: "orange" });
+				this.$(".ic-group-title")?.focus();
+				return;
+			}
+			if (users.length + 1 > this.maxGroup) {
+				frappe.show_alert({ message: __("A group can have at most {0} people.", [this.maxGroup]), indicator: "orange" });
+				return;
 			}
 		}
+		button.disabled = true;
+		try {
+			if (s.kind === "new-group") {
+				const r = await api("create_group", { title: s.title.trim(), members: JSON.stringify(users) });
+				this.closeSheet(true);
+				await this.openThread(r.thread);
+			} else {
+				const g = await api("add_members", { thread: this.chat.thread, users: JSON.stringify(users) });
+				this.closeSheet();
+				this.applyGroup(g);
+			}
+		} catch (e) {
+			// the server message is already on screen
+			button.disabled = false;
+		}
+	}
+
+	groupInfoHtml() {
+		const c = this.chat;
+		const members = (c && c.members) || [];
+		const admin = !!(c && c.is_admin);
+		const rows = members
+			.map((m) => {
+				const me = m.user === this.me;
+				const chat = me ? "" : `<button type="button" class="ic-icon-btn" data-action="open-chat" data-user="${esc(m.user)}" title="${esc(__("Message"))}">${I.chat}</button>`;
+				const remove =
+					admin && !me
+						? `<button type="button" class="ic-icon-btn ic-danger" data-action="remove-member" data-user="${esc(m.user)}" title="${esc(__("Remove from group"))}">${I.trash}</button>`
+						: "";
+				return `<div class="ic-row">
+						${this.avatar(m.full_name, m.user, m.online)}
+						<div class="ic-row-main"><div class="ic-row-title"><span class="ic-name" dir="auto">${esc(me ? __("You") : m.full_name)}</span>${m.is_admin ? `<span class="ic-chip">${esc(__("Admin"))}</span>` : ""}</div>
+						<div class="ic-row-sub">${esc(m.user)}</div></div>
+						${chat}${remove}
+					</div>`;
+			})
+			.join("");
+		return `
+			<div class="ic-chat-header">
+				<button type="button" class="ic-icon-btn" data-action="close-sheet" title="${esc(__("Back"))}">${I.back}</button>
+				${this.groupAvatar()}
+				<div class="ic-chat-who"><div class="ic-name" dir="auto">${esc(c ? c.full_name : "")}</div>
+				<div class="ic-presence-text">${esc(__("{0} members", [members.length]))}</div></div>
+				${admin ? `<button type="button" class="ic-icon-btn" data-action="rename-group" title="${esc(__("Rename group"))}">${I.edit}</button>` : ""}
+			</div>
+			<div class="ic-sheet-body">
+				${admin ? `<button type="button" class="ic-new-group" data-action="add-members">${I.plus}<span>${esc(__("Add people"))}</span></button>` : ""}
+				<div class="ic-list">${rows}</div>
+			</div>
+			<div class="ic-sheet-footer"><button type="button" class="ic-danger-btn" data-action="leave-group">${I.logout}<span>${esc(__("Leave group"))}</span></button></div>`;
+	}
+
+	addMembers() {
+		const c = this.chat;
+		if (!c || !c.group) return;
+		this.openSheet({ kind: "add-members", exclude: (c.members || []).map((m) => m.user), back: "group-info" });
+	}
+
+	removeMember(user) {
+		const c = this.chat;
+		if (!c || !c.group || !user) return;
+		frappe.confirm(__("Remove {0} from the group?", [this.nameOf(user)]), () =>
+			api("remove_member", { thread: c.thread, user })
+				.then((g) => this.applyGroup(g))
+				.catch(() => {})
+		);
+	}
+
+	leaveGroup() {
+		const c = this.chat;
+		if (!c || !c.group) return;
+		frappe.confirm(__("Leave this group? You will stop getting its messages."), () =>
+			api("leave_group", { thread: c.thread })
+				.then(() => {
+					if (this.chat === c) this.closeChat();
+				})
+				.catch(() => {})
+		);
+	}
+
+	renameGroup() {
+		const c = this.chat;
+		if (!c || !c.group) return;
+		frappe.prompt(
+			[{ fieldname: "title", fieldtype: "Data", label: __("Group Name"), reqd: 1, default: c.title || c.full_name }],
+			(values) =>
+				api("rename_group", { thread: c.thread, title: values.title })
+					.then((g) => this.applyGroup(g))
+					.catch(() => {}),
+			__("Rename group"),
+			__("Save")
+		);
 	}
 
 	// ------------------------------------------------------------ DOM events
@@ -1359,6 +1968,29 @@ export class InternalPhone {
 		switch (action) {
 			case "close":
 				return this.close();
+			case "noop":
+				return;
+			case "dnd":
+				return this.toggleDnd();
+			case "open-thread":
+				e.stopPropagation();
+				return this.openThread(el.dataset.thread);
+			case "new-group":
+				return this.openSheet({ kind: "new-group", title: "" });
+			case "group-info":
+				return this.openGroupInfo();
+			case "add-members":
+				return this.addMembers();
+			case "close-sheet":
+				return this.closeSheet();
+			case "pick-done":
+				return this.pickDone(el);
+			case "remove-member":
+				return this.removeMember(user);
+			case "leave-group":
+				return this.leaveGroup();
+			case "rename-group":
+				return this.renameGroup();
 			case "minimize":
 				return this.close();
 			case "tab":
@@ -1442,11 +2074,20 @@ export class InternalPhone {
 			this.loadContacts();
 		} else if (kind === "composer") {
 			this.updateSendButton();
+		} else if (kind === "pick-search" && this.sheet) {
+			this.sheet.search = L.normalizeDigits(e.target.value);
+			this.loadPickList();
+		} else if (kind === "group-title" && this.sheet) {
+			this.sheet.title = e.target.value;
 		}
 	}
 
 	onChange(e) {
-		if (e.target.dataset.input === "online-only") {
+		if (e.target.dataset.input === "pick" && this.sheet) {
+			if (e.target.checked) this.sheet.picked.add(e.target.value);
+			else this.sheet.picked.delete(e.target.value);
+			this.renderPickCount();
+		} else if (e.target.dataset.input === "online-only") {
 			this.state.onlineOnly = e.target.checked;
 			if (this.state.tab === "keypad") this.searchDial();
 			else this.loadContacts();

@@ -1,0 +1,104 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-16 15:22:51.998126",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "conversation_type",
+  "title",
+  "direct_key",
+  "created_by",
+  "last_at",
+  "last_message",
+  "last_sender",
+  "last_type"
+ ],
+ "fields": [
+  {
+   "fieldname": "conversation_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Type",
+   "options": "Direct\nGroup",
+   "reqd": 1,
+   "read_only": 1,
+   "default": "Direct"
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Group Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "direct_key",
+   "fieldtype": "Data",
+   "label": "Direct Key",
+   "read_only": 1,
+   "search_index": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "created_by",
+   "fieldtype": "Link",
+   "label": "Created By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Last Message At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_message",
+   "fieldtype": "Data",
+   "label": "Last Message",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "last_sender",
+   "fieldtype": "Link",
+   "label": "Last Sender",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_type",
+   "fieldtype": "Data",
+   "label": "Last Message Type",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-16 15:22:51.998154",
+ "modified_by": "Administrator",
+ "module": "Internal Call",
+ "name": "Internal Conversation",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "last_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 0,
+ "in_create": 1
+}
