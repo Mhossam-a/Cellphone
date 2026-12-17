@@ -298,13 +298,7 @@ class TestThreads(unittest.TestCase):
 		self.assertIsNone(logic.next_admin([]))
 
 
-class TestRecordingAndRetention(unittest.TestCase):
-	def test_should_record(self):
-		self.assertFalse(logic.should_record("Off", "Voice"))
-		self.assertTrue(logic.should_record("Voice Calls", "Voice"))
-		self.assertFalse(logic.should_record("Voice Calls", "Video"))
-		self.assertTrue(logic.should_record("All Calls", "Video"))
-
+class TestRetention(unittest.TestCase):
 	def test_cutoff(self):
 		now = datetime(2026, 12, 16)
 		self.assertIsNone(logic.retention_cutoff(now, 0))

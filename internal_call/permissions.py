@@ -2,8 +2,6 @@
 
 These hooks make list views, reports, search, links and private attachments respect that.
 Administrator still sees everything (Frappe skips permission checks for Administrator).
-A recorded call can also be opened by the roles in Internal Call Settings > Roles That Can
-Listen to Recordings.
 """
 
 import frappe
@@ -66,32 +64,15 @@ def member_has_permission(doc, ptype=None, user=None, **kwargs):
 	return user in ("Administrator", doc.user)
 
 
-def _recording_roles():
-	try:
-		settings = frappe.get_cached_doc("Internal Call Settings")
-	except Exception:
-		return set()
-	return {row.role for row in (settings.get("recording_access_roles") or []) if row.role}
-
-
-def _listens_to_recordings(user):
-	return bool(_recording_roles() & set(frappe.get_roles(user)))
-
-
 def call_query(user=None, **kwargs):
 	user = _user(user)
 	if user == "Administrator":
 		return ""
 	who = frappe.db.escape(user)
 	table = "`tabInternal Call Log`"
-	condition = f"{table}.`caller` = {who} or {table}.`callee` = {who}"
-	if _listens_to_recordings(user):
-		condition += f" or {table}.`recorded` = 1"
-	return f"({condition})"
+	return f"({table}.`caller` = {who} or {table}.`callee` = {who})"
 
 
 def call_has_permission(doc, ptype=None, user=None, **kwargs):
 	user = _user(user)
-	if user == "Administrator" or user in (doc.caller, doc.callee):
-		return True
-	return bool(doc.get("recorded")) and ptype in (None, "read", "print", "report") and _listens_to_recordings(user)
+	return user == "Administrator" or user in (doc.caller, doc.callee)

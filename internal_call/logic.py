@@ -466,16 +466,7 @@ def next_admin(members):
 	return min(members, key=lambda m: (m.get("joined") or datetime.max, m.get("user")))["user"]
 
 
-# ---------------------------------------------------------------- recording and retention
-
-RECORD_OFF = "Off"
-
-
-def should_record(setting, call_type):
-	if setting == "All Calls":
-		return True
-	return setting == "Voice Calls" and call_type == "Voice"
-
+# ---------------------------------------------------------------- retention
 
 def retention_cutoff(now, days):
 	"""Rows created before this time are deleted; None keeps everything (0 or empty days)."""

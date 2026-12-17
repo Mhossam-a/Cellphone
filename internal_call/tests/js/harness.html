@@ -67,7 +67,7 @@
 		{ name: "c1", counterpart: "majed@demo.example", counterpart_name: "ماجد الشهري", direction: "outgoing", status: "Cancelled", call_type: "Voice", duration: 0, missed: false, creation: ago(0) },
 		{ name: "c2", counterpart: "majed@demo.example", counterpart_name: "ماجد الشهري", direction: "incoming", status: "Missed", call_type: "Voice", duration: 0, missed: true, creation: ago(4) },
 		{ name: "c3", counterpart: "lina@demo.example", counterpart_name: "لينا الزهراني", direction: "outgoing", status: "Ended", call_type: "Video", duration: 83, missed: false, creation: ago(5) },
-		{ name: "c4", counterpart: "sara@demo.example", counterpart_name: "سارة الحربي", direction: "outgoing", status: "Ended", call_type: "Voice", duration: 41, missed: false, creation: ago(9), recorded: 1, recording: "/private/files/call-c4.webm" },
+		{ name: "c4", counterpart: "sara@demo.example", counterpart_name: "سارة الحربي", direction: "outgoing", status: "Ended", call_type: "Voice", duration: 41, missed: false, creation: ago(9) },
 	];
 	// One group, with an event line, a message from a member and one of mine.
 	const group = { thread: "G1", title: "فريق الاستقبال", members: [ME, "majed@demo.example", "sara@demo.example"], admins: [ME] };
@@ -152,7 +152,6 @@
 		remove_member: (a) => { group.members = group.members.filter((u) => u !== a.user); groupEvent("removed", [a.user]); return groupInfo(); },
 		rename_group: (a) => { group.title = a.title; groupEvent("renamed", [], a.title); return groupInfo(); },
 		leave_group: () => { group.members = group.members.filter((u) => u !== ME); setTimeout(() => frappe.realtime.emit("internal_call_thread", { thread: "G1", removed: 1 }), 30); return { left: 1 }; },
-		attach_recording: (a) => ({ recording: a.file_url }),
 		get_ice_servers: () => [{ urls: ["stun:stun.l.google.com:19302"] }],
 		start_call: (a) => ({ call: "call-1", result: "ringing", status: "Ringing", ring_timeout: 30 }),
 		end_call: (a) => ({ call: a.call, status: a.reason === "decline" ? "Declined" : a.reason === "timeout" ? "Missed" : "Cancelled", caller: ME, callee: "x", duration: 0 }),

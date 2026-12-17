@@ -14,8 +14,6 @@
   "answered_at",
   "ended_at",
   "duration",
-  "recorded",
-  "recording",
   "ended_by",
   "technical_section",
   "caller_client",
@@ -124,25 +122,12 @@
    "hidden": 1,
    "label": "Seen By Callee",
    "read_only": 1
-  },
-  {
-   "fieldname": "recorded",
-   "fieldtype": "Check",
-   "label": "Recorded",
-   "read_only": 1
-  },
-  {
-   "fieldname": "recording",
-   "fieldtype": "Attach",
-   "label": "Recording",
-   "read_only": 1,
-   "depends_on": "eval:doc.recording"
   }
  ],
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-16 16:00:00.000000",
+ "modified": "2026-12-17 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Internal Call",
  "name": "Internal Call Log",

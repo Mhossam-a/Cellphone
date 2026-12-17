@@ -42,8 +42,6 @@ CALL_FIELDS = [
 	"duration",
 	"caller_client",
 	"callee_client",
-	"recorded",
-	"recording",
 ]
 MESSAGE_FIELDS = [
 	"name",
@@ -300,8 +298,6 @@ def _call_payload(log):
 		"caller_client": log.caller_client,
 		"callee_client": log.callee_client,
 		"duration": cint(log.duration),
-		"recorded": cint(log.get("recorded")),
-		"recording": log.get("recording"),
 	}
 
 
@@ -344,7 +340,7 @@ def _finish(log, action, actor=None):
 	return log
 
 
-def _new_call(caller, callee, call_type, status, client_id, recorded=0):
+def _new_call(caller, callee, call_type, status, client_id):
 	now = now_datetime()
 	doc = frappe.get_doc(
 		{
@@ -356,7 +352,6 @@ def _new_call(caller, callee, call_type, status, client_id, recorded=0):
 			"started_at": now,
 			"ended_at": None if status in logic.ACTIVE_STATUSES else now,
 			"caller_client": client_id,
-			"recorded": 1 if recorded else 0,
 		}
 	)
 	doc.insert(ignore_permissions=True)
@@ -477,7 +472,6 @@ def start_call(callee, video=0, client_id=None):
 	call_type = "Video" if video else "Voice"
 	client_id = logic.clean_client_id(client_id)
 	ring_timeout = logic.positive_int(settings.ring_timeout, 30)
-	recorded = logic.should_record(settings.record_calls, call_type)
 	now = now_datetime()
 
 	if not _online(target.name):
@@ -502,7 +496,7 @@ def start_call(callee, video=0, client_id=None):
 		_notify_missed(log)
 		return {"call": log.name, "result": "busy", "status": log.status}
 
-	log = _new_call(me, target.name, call_type, logic.RINGING, client_id, recorded)
+	log = _new_call(me, target.name, call_type, logic.RINGING, client_id)
 	frappe.publish_realtime(
 		EVENT_INCOMING,
 		{
@@ -511,7 +505,6 @@ def start_call(callee, video=0, client_id=None):
 			"caller_name": _full_name(me),
 			"call_type": call_type,
 			"ring_timeout": ring_timeout,
-			"recorded": 1 if recorded else 0,
 		},
 		user=target.name,
 		after_commit=True,
@@ -521,7 +514,6 @@ def start_call(callee, video=0, client_id=None):
 		"result": "ringing",
 		"status": log.status,
 		"ring_timeout": ring_timeout,
-		"recorded": 1 if recorded else 0,
 	}
 
 
@@ -584,26 +576,6 @@ def get_call(call):
 	return _call_payload(_load_call(call))
 
 
-@frappe.whitelist(methods=["POST"])
-def attach_recording(call, file_url):
-	"""The caller's tab uploads the recording (private) when the call ends; link it to the call log."""
-	me = _me()
-	log = _load_call(call)
-	if me != log.caller or not cint(log.recorded):
-		frappe.throw(_("This call is not being recorded."), frappe.PermissionError)
-	file_row = _own_unattached_file(file_url, me)
-	frappe.db.set_value(
-		"File",
-		file_row.name,
-		{"attached_to_doctype": CALL_LOG, "attached_to_name": log.name, "attached_to_field": "recording"},
-		update_modified=False,
-	)
-	frappe.db.set_value(CALL_LOG, log.name, "recording", file_row.file_url, update_modified=False)
-	log.recording = file_row.file_url
-	_publish_call_update(log)
-	return {"recording": file_row.file_url}
-
-
 def _own_unattached_file(file_url, me):
 	file_row = frappe.db.get_value(
 		"File",
@@ -623,7 +595,7 @@ def get_recent_calls(limit=50):
 	rows = frappe.get_all(
 		CALL_LOG,
 		or_filters={"caller": me, "callee": me},
-		fields=["name", "caller", "callee", "call_type", "status", "duration", "creation", "recorded", "recording"],
+		fields=["name", "caller", "callee", "call_type", "status", "duration", "creation"],
 		order_by="creation desc",
 		limit_page_length=limit,
 	)

@@ -27,6 +27,6 @@ class InternalCallSettings(Document):
 				frappe.throw(_("Exceptions, row {0}: choose who the rule is from.").format(row.idx))
 			if not row.to_value:
 				frappe.throw(_("Exceptions, row {0}: choose who the rule is to.").format(row.idx))
-		for field in ("delete_messages_after", "delete_attachments_after", "delete_call_logs_after", "delete_recordings_after"):
+		for field in ("delete_messages_after", "delete_attachments_after", "delete_call_logs_after"):
 			if (self.get(field) or 0) < 0:
 				self.set(field, 0)

@@ -51,7 +51,6 @@ def apply_retention():
 	now = now_datetime()
 	for step, days in (
 		(_delete_old_attachments, settings.get("delete_attachments_after")),
-		(_delete_old_recordings, settings.get("delete_recordings_after")),
 		(_delete_old_messages, settings.get("delete_messages_after")),
 		(_delete_old_call_logs, settings.get("delete_call_logs_after")),
 	):
@@ -86,11 +85,6 @@ def _clear_field(doctype, field, names):
 def _delete_old_attachments(cutoff):
 	names = _delete_files({"attached_to_doctype": api.MESSAGE, "creation": ["<", cutoff]})
 	_clear_field(api.MESSAGE, "attachment", names)
-
-
-def _delete_old_recordings(cutoff):
-	names = _delete_files({"attached_to_doctype": api.CALL_LOG, "creation": ["<", cutoff]})
-	_clear_field(api.CALL_LOG, "recording", names)
 
 
 def _delete_old_messages(cutoff):
@@ -129,7 +123,8 @@ def _delete_old_call_logs(cutoff):
 	)
 	if not names:
 		return
+	# Files left on call logs by version 0.2.0, which could record calls.
 	_delete_files({"attached_to_doctype": api.CALL_LOG, "attached_to_name": ["in", names]})
 	if frappe.db.exists("File", {"attached_to_doctype": api.CALL_LOG, "attached_to_name": ["in", names]}):
-		return  # more recordings than one batch: delete the logs on a later run
+		return  # more files than one batch: delete the logs on a later run
 	frappe.db.delete(api.CALL_LOG, {"name": ["in", names]})

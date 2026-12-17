@@ -549,20 +549,3 @@
 .ic-system span { display: inline-block; padding: 3px 10px; border-radius: 10px; background: var(--ic-bg); color: var(--ic-muted); font-size: 11.5px; line-height: 1.5; }
 .ic-composer-blocked { flex: 1; padding: 8px; color: var(--ic-muted); font-size: 12px; text-align: center; }
 
-/* call recording */
-.ic-rec-mark {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	margin-top: 10px;
-	padding: 3px 10px;
-	border-radius: 12px;
-	background: rgba(239, 68, 68, 0.92);
-	color: #fff;
-	font-size: 12px;
-	font-weight: 600;
-}
-.ic-rec-mark .ic-rec-dot { width: 8px; height: 8px; background: #fff; }
-.ic-rec-text { color: var(--ic-red); }
-.ic-recording-row { padding: 0 14px 8px; padding-inline-start: 58px; }
-.ic-recording-row audio { width: 100%; height: 32px; }

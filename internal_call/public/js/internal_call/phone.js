@@ -707,18 +707,14 @@ export class InternalPhone {
 						? ` · ${L.formatDuration(r.duration)}`
 						: "";
 				const kind = r.call_type === "Video" ? ` · ${esc(__("Video"))}` : "";
-				const recorded = r.recorded ? ` · <span class="ic-rec-text">${esc(__("Recorded"))}</span>` : "";
-				const player = r.recording
-					? `<div class="ic-recording-row" data-action="noop"><audio controls preload="none" src="${esc(r.recording)}"></audio></div>`
-					: "";
 				return `<div class="ic-row ic-recent" data-action="call" data-user="${esc(r.counterpart)}" data-video="${r.call_type === "Video" ? 1 : 0}" title="${esc(__("Call back"))}">
 						${this.avatar(r.counterpart_name, r.counterpart)}
 						<div class="ic-row-main"><div class="ic-row-title ${r.missed ? "is-missed" : ""}"><span class="ic-name" dir="auto">${esc(r.counterpart_name)}</span></div>
-						<div class="ic-row-sub ${r.missed ? "is-missed" : ""}"><span class="ic-dir">${arrow}</span>${esc(__(r.status))}${extra}${kind}${recorded}</div></div>
+						<div class="ic-row-sub ${r.missed ? "is-missed" : ""}"><span class="ic-dir">${arrow}</span>${esc(__(r.status))}${extra}${kind}</div></div>
 						<span class="ic-time">${esc(this.ago(r.creation))}</span>
 						<button type="button" class="ic-icon-btn" data-action="open-chat" data-user="${esc(r.counterpart)}" title="${esc(__("Message"))}">${I.chat}</button>
 						<button type="button" class="ic-icon-btn" data-action="call-info" data-call="${esc(r.name)}" title="${esc(__("Details"))}">${I.info}</button>
-					</div>${player}`;
+					</div>`;
 			})
 			.join("");
 	}
@@ -1270,7 +1266,6 @@ export class InternalPhone {
 			return;
 		}
 		c.id = r.call;
-		c.recorded = !!r.recorded;
 		if (this.call !== c || c.phase === "ended") {
 			// hung up while the server was creating the call
 			api("end_call", { call: r.call, reason: "end", client_id: this.clientId }).catch(() => {});
@@ -1305,7 +1300,6 @@ export class InternalPhone {
 			peer: p.caller,
 			peerName: p.caller_name || this.nameOf(p.caller),
 			video,
-			recorded: !!p.recorded,
 			phase: "incoming",
 			label: video ? __("Incoming video call") : __("Incoming voice call"),
 		};
@@ -1403,7 +1397,6 @@ export class InternalPhone {
 				c.phase = "active";
 				c.startedAt = Date.now();
 				c.tick = setInterval(() => this.renderCallInfo(), 1000);
-				if (c.role === "caller" && c.recorded) this.startTape(c);
 			}
 			c.label = "";
 			this.renderCall();
@@ -1435,7 +1428,6 @@ export class InternalPhone {
 		clearTimeout(c.timer);
 		clearTimeout(c.reconnect);
 		clearInterval(c.tick);
-		this.stopTape(c);
 		if (c.session) c.session.close();
 		c.session = null;
 		c.duration = duration || (c.startedAt ? Math.round((Date.now() - c.startedAt) / 1000) : 0);
@@ -1496,7 +1488,6 @@ export class InternalPhone {
 			audio.play().catch(() => {});
 		}
 		c.remoteVideo = hasVideo;
-		this.addToTape(c, stream);
 		stream.onaddtrack = () => this.attachRemote(stream);
 		this.renderCall();
 	}
@@ -1549,91 +1540,7 @@ export class InternalPhone {
 		} else {
 			line = c.label;
 		}
-		const tape =
-			c.recorded && c.phase !== "ended"
-				? `<div class="ic-rec-mark"><i class="ic-rec-dot"></i><span>${esc(c.phase === "active" ? __("Recording") : __("This call will be recorded"))}</span></div>`
-				: "";
-		info.innerHTML = `${this.avatar(c.peerName, c.peer)}<div class="ic-call-name" dir="auto">${esc(c.peerName)}</div><div class="ic-call-status">${esc(line)}</div>${tape}`;
-	}
-
-	// ------------------------------------------------------------ call recording
-	// The caller's tab mixes both voices (audio only, even in a video call) and uploads the file
-	// when the call ends. If that tab is closed during the call, there is no recording.
-
-	startTape(c) {
-		const Ctx = window.AudioContext || window.webkitAudioContext;
-		if (c.tape || !c.session || !Ctx || !window.MediaRecorder) return;
-		try {
-			const ctx = new Ctx();
-			const tape = { ctx, dest: ctx.createMediaStreamDestination(), chunks: [], sources: [], streams: new Set() };
-			c.tape = tape;
-			this.addToTape(c, c.session.local);
-			if (c.session.remote) this.addToTape(c, c.session.remote);
-			const mime = L.pickRecorderMime((type) => MediaRecorder.isTypeSupported(type));
-			tape.recorder = new MediaRecorder(tape.dest.stream, mime ? { mimeType: mime } : undefined);
-			tape.mime = tape.recorder.mimeType || mime;
-			tape.recorder.ondataavailable = (e) => e.data && e.data.size && tape.chunks.push(e.data);
-			tape.recorder.onstop = () => this.saveTape(c, tape);
-			tape.started = Date.now();
-			tape.recorder.start(1000);
-		} catch (e) {
-			console.warn("Internal Call: the call could not be recorded", e);
-			c.tape = null;
-		}
-	}
-
-	addToTape(c, stream) {
-		const tape = c && c.tape;
-		if (!tape || !stream || tape.streams.has(stream) || !stream.getAudioTracks().length) return;
-		try {
-			const source = tape.ctx.createMediaStreamSource(stream);
-			source.connect(tape.dest);
-			tape.sources.push(source);
-			tape.streams.add(stream);
-		} catch (e) {
-			// this side stays out of the file
-		}
-	}
-
-	stopTape(c) {
-		const tape = c.tape;
-		if (!tape || tape.stopping) return;
-		tape.stopping = true;
-		try {
-			if (tape.recorder && tape.recorder.state !== "inactive") tape.recorder.stop();
-			else this.closeTape(tape);
-		} catch (e) {
-			this.closeTape(tape);
-		}
-	}
-
-	closeTape(tape) {
-		for (const source of tape.sources) {
-			try {
-				source.disconnect();
-			} catch (e) {
-				// already gone
-			}
-		}
-		try {
-			tape.ctx.close();
-		} catch (e) {
-			// already closed
-		}
-	}
-
-	async saveTape(c, tape) {
-		this.closeTape(tape);
-		if (!c.id || !tape.chunks.length || Date.now() - tape.started < 1000) return;
-		const blob = new Blob(tape.chunks, { type: tape.mime || "audio/webm" });
-		try {
-			const file = new File([blob], `call-${c.id}.${L.extForMime(tape.mime)}`, { type: blob.type });
-			const uploaded = await this.upload(file, file.name);
-			await api("attach_recording", { call: c.id, file_url: uploaded.file_url });
-			if (this.state.open && this.state.tab === "recents") this.loadRecents();
-		} catch (e) {
-			frappe.show_alert({ message: __("The call recording could not be saved."), indicator: "red" });
-		}
+		info.innerHTML = `${this.avatar(c.peerName, c.peer)}<div class="ic-call-name" dir="auto">${esc(c.peerName)}</div><div class="ic-call-status">${esc(line)}</div>`;
 	}
 
 	toggleMute() {
@@ -1968,8 +1875,6 @@ export class InternalPhone {
 		switch (action) {
 			case "close":
 				return this.close();
-			case "noop":
-				return;
 			case "dnd":
 				return this.toggleDnd();
 			case "open-thread":

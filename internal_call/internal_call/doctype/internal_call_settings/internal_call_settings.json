@@ -29,16 +29,11 @@
   "max_group_members",
   "groups_column",
   "group_creator_roles",
-  "recording_section",
-  "record_calls",
-  "recording_column",
-  "recording_access_roles",
   "retention_section",
   "delete_messages_after",
   "delete_attachments_after",
   "retention_column",
-  "delete_call_logs_after",
-  "delete_recordings_after"
+  "delete_call_logs_after"
  ],
  "fields": [
   {
@@ -201,30 +196,6 @@
    "description": "Leave empty to let everyone create groups."
   },
   {
-   "fieldname": "recording_section",
-   "fieldtype": "Section Break",
-   "label": "Call Recording"
-  },
-  {
-   "fieldname": "record_calls",
-   "fieldtype": "Select",
-   "label": "Record Calls",
-   "options": "Off\nVoice Calls\nAll Calls",
-   "default": "Off",
-   "description": "Both people see a Recording mark during the call. Only the voices are recorded, also in video calls. Recording someone without telling them is illegal in many countries: inform your staff first."
-  },
-  {
-   "fieldname": "recording_column",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "recording_access_roles",
-   "fieldtype": "Table MultiSelect",
-   "label": "Roles That Can Listen to Recordings",
-   "options": "Internal Call Role",
-   "description": "The two people in a call can always listen to its recording."
-  },
-  {
    "fieldname": "retention_section",
    "fieldtype": "Section Break",
    "label": "Data Retention",
@@ -256,21 +227,13 @@
    "fieldtype": "Int",
    "label": "Delete Call Log After (Days)",
    "default": "0",
-   "non_negative": 1,
-   "description": "Also deletes the recordings of those calls."
-  },
-  {
-   "fieldname": "delete_recordings_after",
-   "fieldtype": "Int",
-   "label": "Delete Recordings After (Days)",
-   "default": "0",
    "non_negative": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-16 16:00:00.000000",
+ "modified": "2026-12-17 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Internal Call",
  "name": "Internal Call Settings",
